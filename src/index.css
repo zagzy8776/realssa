@@ -1370,3 +1370,49 @@ api-sports-widget[data-theme="RealSSA"] {
   .story-reader :is(button, a) { transition: background-color 140ms ease, opacity 140ms ease; }
   .story-reader :is(button, a):active { opacity: .78; }
 }
+
+
+/* RealSSA polish layer: consistent surface transitions and restrained modal motion. */
+:root {
+  --realssa-motion-fast: 160ms;
+  --realssa-motion: 240ms;
+  --realssa-motion-slow: 360ms;
+  --realssa-ease: cubic-bezier(.2,.75,.25,1);
+}
+html, body, #root, main, header, nav, section, article, aside,
+[role="dialog"], [data-radix-popper-content-wrapper] {
+  transition:
+    background-color var(--realssa-motion) var(--realssa-ease),
+    border-color var(--realssa-motion) var(--realssa-ease),
+    color var(--realssa-motion-fast) ease,
+    box-shadow var(--realssa-motion) var(--realssa-ease);
+}
+button, a, [role="button"] {
+  transition:
+    background-color var(--realssa-motion-fast) ease,
+    border-color var(--realssa-motion-fast) ease,
+    color var(--realssa-motion-fast) ease,
+    box-shadow var(--realssa-motion) var(--realssa-ease),
+    transform var(--realssa-motion) var(--realssa-ease);
+}
+[role="dialog"][data-state="open"],
+[data-radix-dialog-content][data-state="open"],
+[data-state="open"][data-side] {
+  animation: realssa-modal-in 220ms var(--realssa-ease) both;
+}
+@keyframes realssa-modal-in {
+  from { opacity: 0; transform: translateY(9px) scale(.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  html, body, #root, main, header, nav, section, article, aside,
+  [role="dialog"], [data-radix-popper-content-wrapper],
+  button, a, [role="button"] {
+    transition: none !important;
+  }
+  [role="dialog"][data-state="open"],
+  [data-radix-dialog-content][data-state="open"],
+  [data-state="open"][data-side] {
+    animation: none !important;
+  }
+}
