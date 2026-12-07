@@ -20,6 +20,7 @@ import LoadingOverlay from "@/components/LoadingOverlay";
 import StoryGroupCard from "@/components/StoryGroupCard";
 import { Search, RefreshCw } from "lucide-react";
 import HomepageLiveFootball from '@/components/HomepageLiveFootball';
+import HomepageVideoHub from '@/components/HomepageVideoHub';
 import RealSSASearchModal from "@/components/RealSSASearchModal";
 import { useNavigate } from "react-router-dom";
 
@@ -499,42 +500,8 @@ const Index = () => {
           </section>
         )}
 
-        {/* ══ LIVE TV STRIP — desktop only ══ */}
-        {!isMobile && <section className="px-3 sm:px-4 py-4 hidden md:block max-w-screen-xl mx-auto">
-          <h2 className="nr-section-title mb-3">
-            <span
-              className="inline-flex items-center gap-1.5 text-xs font-bold px-2 py-1 rounded animate-pulse"
-              style={{ background: "#EF4444", color: "#fff", borderRadius: 4 }}
-            >
-              LIVE TV
-            </span>
-            <span style={{ color: "var(--nr-text-muted)", fontSize: "0.8rem", fontWeight: 400 }}>Watch live news channels</span>
-          </h2>
-          <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-hide snap-x snap-mandatory">
-            {LIVE_VIDEOS.map((video) => (
-              <div
-                key={video.id}
-                className="flex-shrink-0 w-60 overflow-hidden snap-start nr-card"
-                style={{ borderRadius: 10 }}
-              >
-                <iframe
-                  className="w-full aspect-video"
-                  loading="lazy"
-                  src={video.embedUrl}
-                  title={video.title}
-                  allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                  allowFullScreen
-                />
-                <p
-                  className="text-center py-2 px-3"
-                  style={{ fontSize: "0.68rem", fontWeight: 600, color: "var(--nr-text-secondary)" }}
-                >
-                  {video.title}
-                </p>
-              </div>
-            ))}
-          </div>
-        </section>}
+        {/* Responsive live video hub — available on mobile and desktop */}
+        <HomepageVideoHub />
 
         {/* ══ DISCOVER FEED + MOST READ SIDEBAR ══ */}
         <section className="px-3 sm:px-4 py-6 max-w-screen-xl mx-auto">
