@@ -36,6 +36,11 @@ module.exports = async function handler(req, res) {
   const body = normalizeBody(req.body);
   // Other consumers use extraction for image recovery and previews.
   function sendArticle(payload) {
+    if (body.mode === 'source') {
+      const sourceText = String(payload.sourceText || payload.textContent || '').trim();
+      if (sourceText.split(/\\s+/).filter(Boolean).length < 80) return sendJson(res, 422, { error: 'Insufficient publisher article text', retryable: true });
+      return sendJson(res, 200, { sourceText, title: payload.title, siteName: payload.siteName, sourceUrl: payload.sourceUrl });
+    }
     if (body.mode !== 'summary') return sendJson(res, 200, payload);
     if (payload.contentKind === 'summary') {
       return sendJson(res, 200, { ...payload, excerpt: payload.textContent.slice(0, 240), byline: 'RealSSA' });
@@ -84,6 +89,15 @@ module.exports = async function handler(req, res) {
     });
 
     if (article) article.textContent = cleanArticleText(article.textContent);
+    if (body.mode === 'source') {
+      return sendArticle({
+        title: article.title || fallbackTitle || target.hostname,
+        sourceText: article.textContent,
+        siteName: article.siteName || target.hostname.replace(/^www\\./, ''),
+        sourceUrl: article.sourceUrl || target.toString(),
+      });
+    }
+
     if (!article || !article.textContent || article.textContent.trim().length < 20) {
       // Absolute last resort: still return something readable if client sent excerpt/title
       const rescue = cleanArticleText(fallbackText || fallbackTitle).split(/\s+/).slice(0, 55).join(' ');
