@@ -450,7 +450,17 @@ export default function CinemaHub() {
           if (!res.ok) throw new Error(`Cinema API returned HTTP ${res.status}`);
           const data = await res.json();
           if (!Array.isArray(data?.results)) throw new Error('Invalid cinema catalog');
-          return { items: data.results as MovieOrShow[], pages: Number(data.total_pages) || 20 };
+          // Keep the broad trending catalogue, while independently discovering recent global releases.
+          let recentItems: MovieOrShow[] = [];
+          if (isFirst) {
+            try {
+              const recent = await cinemaJson('recent?page=1', signal);
+              if (Array.isArray(recent?.results)) recentItems = recent.results as MovieOrShow[];
+            } catch {
+              // Recent-release discovery is additive; trending still works if TMDB discover is unavailable.
+            }
+          }
+          return { items: data.results as MovieOrShow[], pages: Number(data.total_pages) || 20, recentItems };
         },
       });
       if (isFirst) seenIds.current.clear();
@@ -466,10 +476,19 @@ export default function CinemaHub() {
       if (isFirst) {
         setCatalog(fresh);
         // Build hero rotation pool: items with backdrop + overview
-        const pool = fresh.filter(i => i.backdrop_path && i.overview && (i.vote_average ?? 0) >= 6);
+        const recentPool = (result.recentItems || []).filter((i: MovieOrShow) =>
+          i.backdrop_path && i.overview && (i.vote_average ?? 0) >= 5
+        );
+        const trendingPool = fresh.filter(i => i.backdrop_path && i.overview && (i.vote_average ?? 0) >= 6);
+        const pool = [...recentPool, ...trendingPool.filter(i => !recentPool.some(r => mediaKey(r) === mediaKey(i)))];
         setHeroPool(pool);
-        setFeatured(pool[0] || fresh[0] || null);
-        setHeroIdx(0);
+        // Feature a recent release first when available; the existing rotation explores the rest.
+        const recentPick = recentPool.length
+          ? recentPool[Math.floor(Math.random() * Math.min(recentPool.length, 8))]
+          : null;
+        const initialFeature = recentPick || pool[0] || fresh[0] || null;
+        setFeatured(initialFeature);
+        setHeroIdx(Math.max(0, pool.findIndex(i => mediaKey(i) === mediaKey(initialFeature || ({} as MovieOrShow)))));
       } else {
         setCatalog(prev => [...prev, ...fresh]);
         // Expand hero pool with quality items from new page
