@@ -11,7 +11,6 @@ import NewsTicker from "@/components/NewsTicker";
 import SEO from "@/components/SEO";
 import { useEffect, useState, useRef, useCallback } from "react";
 import ReadProgressBar from "@/components/ReadProgressBar";
-import { useIsMobile } from "@/hooks/use-mobile";
 import { usePullToRefresh } from "@/hooks/usePullToRefresh";
 import { SkeletonGrid } from "@/components/SkeletonCard";
 import MostRead from "@/components/MostRead";
@@ -32,7 +31,6 @@ let initialLoadDone = true; // Always true — HTML skeleton replaces this
 
 const Index = () => {
   const navigate = useNavigate();
-  const isMobile = useIsMobile();
   const lastSyncTimeRef = useRef(0);
   const [initialProfile] = useState(getReaderProfile);
   const profileRef = useRef(initialProfile);
@@ -55,13 +53,6 @@ const Index = () => {
   const [feedCursor, setFeedCursor] = useState<string | null>(null);
   const [feedHasMore, setFeedHasMore] = useState(true);
   const [feedLoadingMore, setFeedLoadingMore] = useState(false);
-
-  const LIVE_VIDEOS = [
-    { id: 'peller-jarvis-wedding', title: 'Peller & Jarvis Traditional Wedding', embedUrl: 'https://www.youtube.com/embed/MnG0Ldos2wU?mute=1' },
-    { id: 'v1', title: 'Channels TV Live', embedUrl: 'https://www.youtube.com/embed/W8nThq62Vb4?mute=1' },
-    { id: 'v2', title: 'Arise News Live', embedUrl: 'https://www.youtube.com/embed/x4wL-fWyhI0?mute=1' },
-    { id: 'v3', title: 'TVC News Live', embedUrl: 'https://www.youtube.com/embed/Mv14aabg4mA?mute=1' }
-  ];
 
   useEffect(() => {
     fetchStories();
