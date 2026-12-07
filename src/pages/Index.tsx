@@ -347,6 +347,10 @@ const Index = () => {
   const heroArticle = allArticles.find((art: any) => art.image && !/(placeholder|logo|icon|favicon)/i.test(art.image)) || allArticles[0] || stories[0];
   const discoverArticles = filteredArticles.filter((article: any) => article.id !== heroArticle?.id);
   const visibleArticles = discoverArticles.slice(0, visibleCount);
+  const leadSideStories = allArticles.filter((article: any) =>
+    article.id !== heroArticle?.id && article.image && !/(placeholder|logo|icon|favicon)/i.test(article.image)
+  ).slice(0, 2);
+  const topStories = allArticles.filter((article: any) => article.id !== heroArticle?.id).slice(0, 3);
 
   useEffect(() => {
     if (!heroArticle || loading) return;
@@ -400,7 +404,31 @@ const Index = () => {
       <main style={{ paddingTop: "0.5rem" }}>
 
         {/* ══ HERO — Full-bleed editorial breaking story ══ */}
-        {heroArticle ? <HeroSection article={heroArticle} /> : loading && (
+        {heroArticle ? (
+          <section className="mx-auto grid max-w-screen-xl grid-cols-1 gap-3 px-3 pt-2 sm:px-4 lg:grid-cols-12">
+            <div className="min-w-0 lg:col-span-8">
+              <HeroSection article={heroArticle} />
+            </div>
+            <div className="grid grid-cols-2 gap-3 lg:col-span-4 lg:grid-cols-1">
+              {leadSideStories.map((article: any, index: number) => {
+                const target = article.external_link
+                  ? `/read?url=${encodeURIComponent(article.external_link)}&id=${encodeURIComponent(article.id || '')}&title=${encodeURIComponent(article.title || '')}&category=${encodeURIComponent(article.category || 'news')}`
+                  : `/article/${article.id}`;
+                return (
+                  <a key={article.id} href={target} className="group relative min-h-[150px] overflow-hidden rounded-xl border border-white/10 bg-[#15151d] sm:min-h-[190px] lg:min-h-0 lg:h-full">
+                    <img src={getImage(article) || ''} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover opacity-70 transition duration-500 group-hover:scale-105 group-hover:opacity-90" />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black via-black/35 to-transparent" />
+                    <div className="absolute inset-x-0 bottom-0 p-3 sm:p-4">
+                      <span className="mb-2 inline-flex rounded bg-amber-400 px-2 py-1 text-[9px] font-black uppercase tracking-wider text-black">{article.category || 'Top story'}</span>
+                      <h2 className="line-clamp-3 text-xs font-extrabold leading-snug text-white sm:text-sm">{article.title}</h2>
+                      <p className="mt-2 text-[10px] font-semibold text-white/55">{index === 0 ? 'Developing story' : 'Latest update'}</p>
+                    </div>
+                  </a>
+                );
+              })}
+            </div>
+          </section>
+        ) : loading && (
           <div aria-label="Loading top story" role="status" className="mx-3 mt-2 min-h-[clamp(280px,55vw,520px)] rounded-2xl bg-muted animate-pulse" />
         )}
 
@@ -443,7 +471,7 @@ const Index = () => {
         />
 
         {/* ══ EDITORIAL 2-COLUMN GRID (Full Coverage + Trending) ══ */}
-        {!loading && (storyGroups.length > 0 || trendingArticles.length > 0) && (
+        {!loading && (storyGroups.length > 0 || topStories.length > 0) && (
           <section className="px-3 sm:px-4 py-5 max-w-screen-xl mx-auto">
             <h2 className="nr-section-title mb-4">Top Stories</h2>
 
@@ -451,25 +479,25 @@ const Index = () => {
             <div className="grid grid-cols-1 lg:grid-cols-5 gap-3">
 
               {/* Big featured card — first trending article */}
-              {trendingArticles[0] && (
+              {topStories[0] && (
                 <div className="lg:col-span-3">
                   <NewsCard
-                    id={trendingArticles[0].id}
-                    title={trendingArticles[0].title}
-                    excerpt={trendingArticles[0].excerpt || trendingArticles[0].ai_summary || ""}
-                    category={trendingArticles[0].category || "news"}
-                    image={getImage(trendingArticles[0])}
-                    readTime={trendingArticles[0].read_time || "3 min read"}
-                    date={trendingArticles[0].published_at ? new Date(trendingArticles[0].published_at).toLocaleDateString() : ""}
-                    externalLink={trendingArticles[0].external_link}
-                    storyHash={trendingArticles[0].story_hash}
+                    id={topStories[0].id}
+                    title={topStories[0].title}
+                    excerpt={topStories[0].excerpt || topStories[0].ai_summary || ""}
+                    category={topStories[0].category || "news"}
+                    image={getImage(topStories[0])}
+                    readTime={topStories[0].read_time || "3 min read"}
+                    date={topStories[0].published_at ? new Date(topStories[0].published_at).toLocaleDateString() : ""}
+                    externalLink={topStories[0].external_link}
+                    storyHash={topStories[0].story_hash}
                   />
                 </div>
               )}
 
               {/* Right column — 2 stacked smaller cards */}
               <div className="lg:col-span-2 flex flex-col gap-3">
-                {trendingArticles.slice(1, 3).map((article: any) => (
+                {topStories.slice(1, 3).map((article: any) => (
                   <NewsCard
                     key={article.id}
                     id={article.id}
