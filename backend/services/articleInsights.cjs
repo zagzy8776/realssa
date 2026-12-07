@@ -21,7 +21,7 @@ function parseInsights(raw) {
     whyItMatters: typeof value.whyItMatters === 'string' ? value.whyItMatters.trim().slice(0, 1200) : '',
     unknowns: list(value.unknowns),
     timeline: Array.isArray(value.timeline) ? value.timeline.filter(item =>
-      item && typeof item === 'object' && typeof item.event === 'string' && item.event.trim()
+      item && typeof item === 'object' && typeof item.event === 'string' && item.event.trim() && (item.date == null || typeof item.date === 'string')
     ).slice(0, 5).map(item => ({
       date: typeof item.date === 'string' ? item.date.trim().slice(0, 80) : '',
       event: item.event.trim().slice(0, 360),
