@@ -182,6 +182,22 @@ router.get('/trending', async (req, res) => {
   }
 });
 /**
+ * GET /api/cinema/recent
+ * Worldwide movies and series released in the last 120 days, newest first.
+ */
+router.get('/recent', async (req, res) => {
+  try {
+    const page = Math.max(1, Math.min(20, parseInt(req.query.page, 10) || 1));
+    const data = await tmdbService.getRecentReleases(page);
+    res.set('Cache-Control', 'public, max-age=10800, stale-while-revalidate=1800');
+    return res.json(data);
+  } catch (err) {
+    console.error('[Cinema API] Recent releases error:', err.message);
+    return res.status(503).json({ error: 'Recent releases unavailable', code: 'TMDB_UNAVAILABLE' });
+  }
+});
+
+/**
  * GET /api/cinema/search
  * Searches TMDB first. For TV shows, fans out to TVmaze if TMDB returns < 3 results.
  */
