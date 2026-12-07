@@ -6,6 +6,7 @@ interface Article {
   id: string;
   title: string;
   author?: string;
+  source_name?: string;
   externalLink?: string;
   date?: string;
   image?: string;
@@ -72,8 +73,8 @@ export default function StoryGroupCard({ group }: { group: StoryGroup }) {
         </button>
 
         {/* Expanded source list */}
-        {expanded && sources.length > 0 && (
-          <div id={`story-sources-${headline.id}`} className="mt-3 space-y-2">
+        {sources.length > 0 && (
+          <div id={`story-sources-${headline.id}`} hidden={!expanded} className="mt-3 space-y-2">
             {sources.map(source => {
               const sourceLink = source.externalLink
                 ? `/read?url=${encodeURIComponent(source.externalLink)}&category=${encodeURIComponent(source.category || "news")}&id=${encodeURIComponent(source.id)}`
