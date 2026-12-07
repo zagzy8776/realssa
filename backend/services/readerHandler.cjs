@@ -70,7 +70,7 @@ module.exports = async function handler(req, res) {
   const sourceThread = 'rss-' + require('crypto').createHash('sha1').update(rawUrl.split('#')[0]).digest('hex').slice(0, 16);
   const saved = await findSavedArticle(target.toString());
   const savedResponse = savedArticleResponse(saved, target.toString());
-  if (savedResponse && saved?.ai_summary && savedResponse.textContent.split(/\s+/).length >= 25 && !copiesSource(savedResponse.textContent, cleanArticleText(saved.full_content || saved.original_excerpt))) return sendArticle({ ...savedResponse, contentKind: 'summary', articleId: savedResponse.articleId || sourceThread });
+  if (body.mode !== 'source' && savedResponse && saved?.ai_summary && savedResponse.textContent.split(/\s+/).length >= 25 && !copiesSource(savedResponse.textContent, cleanArticleText(saved.full_content || saved.original_excerpt))) return sendArticle({ ...savedResponse, contentKind: 'summary', articleId: savedResponse.articleId || sourceThread });
   fallbackText = saved?.original_excerpt || fallbackText || '';
   fallbackImage = fallbackImage || saved?.image || null;
   fallbackTitle = fallbackTitle || saved?.title || null;
