@@ -19,6 +19,7 @@ import { Capacitor } from "@capacitor/core";
 import LoadingOverlay from "@/components/LoadingOverlay";
 import StoryGroupCard from "@/components/StoryGroupCard";
 import { Search, RefreshCw } from "lucide-react";
+import HomepageLiveFootball from '@/components/HomepageLiveFootball';
 import RealSSASearchModal from "@/components/RealSSASearchModal";
 import { useNavigate } from "react-router-dom";
 
@@ -401,6 +402,8 @@ const Index = () => {
         {heroArticle ? <HeroSection article={heroArticle} /> : loading && (
           <div aria-label="Loading top story" role="status" className="mx-3 mt-2 min-h-[clamp(280px,55vw,520px)] rounded-2xl bg-muted animate-pulse" />
         )}
+
+        <HomepageLiveFootball />
 
         {/* ══ CATEGORY PILL BAR ══ */}
         <div
