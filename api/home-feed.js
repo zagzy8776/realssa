@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const { canonicalizeArticleUrl } = require('../backend/services/storyIdentity.cjs');
 const { cleanSocialText } = require('../backend/services/socialCaption.cjs');
 const {
   isBadImage,
@@ -237,7 +238,7 @@ async function refreshCache() {
       for (const item of items.slice(0, 15)) {
         if (!item.externalLink || blocked(item.externalLink)) continue;
         if (!item.publishedAt || Date.now() - item.publishedAt.getTime() > MAX_ARTICLE_AGE_MS || item.publishedAt.getTime() > Date.now() + 6 * 3600 * 1000) continue;
-        const key = item.externalLink.split('#')[0];
+        const key = canonicalizeArticleUrl(item.externalLink) || item.externalLink.split('#')[0];
         if (seen.has(key)) continue;
         seen.add(key);
         const excerpt = cleanText(item.description || item.title, 900);
