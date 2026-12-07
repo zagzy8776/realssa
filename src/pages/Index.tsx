@@ -135,6 +135,8 @@ const Index = () => {
       setError(null);
       profileRef.current = getReaderProfile();
       if (isRefresh) {
+        // A deliberate refresh starts a new discovery shuffle while preserving topic affinity.
+        profileRef.current = { ...profileRef.current, seed: `${profileRef.current.seed}:refresh:${Date.now()}:${Math.random().toString(36).slice(2)}` };
         setRefreshing(true);
         seenFeedIds.current.clear();
         setFeedCursor(null);
@@ -200,7 +202,7 @@ const Index = () => {
       }).catch(() => {});
 
       const initialLimit = 48;
-      const initialNews = await readList(`/api/articles?limit=${initialLimit}&candidates=1`);
+      const initialNews = await readList(`/api/articles?limit=${initialLimit}&candidates=1${isRefresh ? '&fresh=1' : ''}`);
       if (request.signal.aborted) return;
       if (!initialNews.length && servedFromCache) return;
       const initialFiltered = (initialNews || []).filter(isNotPunch);
