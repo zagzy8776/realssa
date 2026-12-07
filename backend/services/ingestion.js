@@ -7,6 +7,7 @@
 
 const crypto = require('crypto');
 const { canonicalizeArticleUrl, headlineSimilarity } = require('./storyIdentity.cjs');
+const { attachArticleToStoryCluster } = require('./storyClustering.cjs');
 const { generateSummary, generateSocialHook, generateAIAnalysis, generateEmbedding } = require('./summariser');
 const { pingIndexNow } = require('./indexnow');
 const { pingWebSub } = require('./websub');
@@ -1153,6 +1154,16 @@ async function ingestAllFeeds(pool, rssParser, targetCategory = null) {
 
           if (result.rows.length > 0) {
             const articleId = result.rows[0].id;
+            try {
+              await attachArticleToStoryCluster(activePool, {
+                articleId,
+                title,
+                category,
+                publishedAt
+              });
+            } catch (clusterErr) {
+              console.warn('[Story Intelligence] Cluster attachment skipped:', clusterErr.message);
+            }
             const formattedId = `rss-${articleId}`;
             newArticleIds.push(formattedId);
 
