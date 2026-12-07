@@ -307,6 +307,8 @@ module.exports = async function handler(req, res) {
   if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
 
   try {
+    const forceFresh = String(req.query?.fresh || '') === '1';
+    if (forceFresh) cache.timestamp = 0;
     const all = await getHomeArticles();
     const rawPath = String(req.url || '').split('?')[0];
     const isForYou = rawPath.startsWith('/api/feed/foryou');
@@ -327,7 +329,7 @@ module.exports = async function handler(req, res) {
       ? (offset + limit < pool.length ? String(offset + limit) : null)
       : (page.length === limit && filtered.length > limit ? page[page.length - 1].date : null);
 
-    res.setHeader('Cache-Control', isForYou ? 'private, no-store' : 'public, s-maxage=30, stale-while-revalidate=60');
+    res.setHeader('Cache-Control', (isForYou || forceFresh) ? 'private, no-store' : 'public, s-maxage=30, stale-while-revalidate=60');
     if (isForYou) {
       return res.status(200).json({
         articles: page,
