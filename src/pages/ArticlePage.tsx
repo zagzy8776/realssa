@@ -28,6 +28,7 @@ import { useEventHaptics } from "@/hooks/useEventHaptics";
 import MovieRail from "@/components/MovieRail";
 import ProphecyCard from "@/components/ProphecyCard";
 import PsychoacousticSoundscape from "@/components/PsychoacousticSoundscape";
+import ArticleIntelligence from '@/components/ArticleIntelligence';
 
 interface Comment {
   id: string;
@@ -531,6 +532,12 @@ const ArticlePage = () => {
                 <button className="ml-2 py-2 font-semibold underline" onClick={() => setReaderAttempt(n => n + 1)}>Try again</button>
               </div>
             )}
+
+            <ArticleIntelligence
+              title={article.title}
+              category={article.category}
+              sourceText={readerContent || (article as any).content || article.excerpt || (article as any).ai_summary || ''}
+            />
 
             {/* Ambient Presence (The Ghost Thread) */}
             <div className="flex items-center justify-center gap-2 py-8 my-8 border-t border-b border-border/40 text-muted-foreground">
