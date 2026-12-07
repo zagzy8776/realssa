@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { ChevronDown, ChevronUp, ExternalLink } from "lucide-react";
+import { ChevronDown, ChevronUp, ExternalLink, Layers3 } from "lucide-react";
 import { Link } from "react-router-dom";
 
 interface Article {
@@ -37,7 +37,8 @@ export default function StoryGroupCard({ group }: { group: StoryGroup }) {
             src={headline.image}
             alt={headline.title}
             loading="lazy"
-            className="w-full h-full object-contain bg-slate-100 dark:bg-slate-800/50"
+            className="w-full h-full object-cover bg-slate-100 dark:bg-slate-800/50"
+            onError={(event) => { (event.currentTarget as HTMLImageElement).style.display = "none"; }}
           />
           <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
           <div className="absolute bottom-3 left-3 right-3">
@@ -59,18 +60,20 @@ export default function StoryGroupCard({ group }: { group: StoryGroup }) {
         {/* Coverage bar */}
         <button
           onClick={() => setExpanded(!expanded)}
-          className="flex items-center justify-between w-full py-2 px-3 bg-blue-50 dark:bg-blue-950/30 rounded-xl text-sm font-semibold text-blue-700 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-900/40 transition-all"
+          aria-expanded={expanded}
+          aria-controls={`story-sources-${headline.id}`}
+          className="flex items-center justify-between w-full py-2 px-3 bg-blue-50 dark:bg-blue-950/30 rounded-xl text-sm font-semibold text-blue-700 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-900/40 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
         >
           <span className="flex items-center gap-2">
-            <span>??</span>
-            <span>{coverage_count} {coverage_count === 1 ? "source" : "sources"} covering this</span>
+            <Layers3 size={16} aria-hidden="true" />
+            <span>{coverage_count} {coverage_count === 1 ? "publisher" : "publishers"} covering this story</span>
           </span>
           {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
         </button>
 
         {/* Expanded source list */}
         {expanded && sources.length > 0 && (
-          <div className="mt-3 space-y-2">
+          <div id={`story-sources-${headline.id}`} className="mt-3 space-y-2">
             {sources.map(source => {
               const sourceLink = source.externalLink
                 ? `/read?url=${encodeURIComponent(source.externalLink)}&category=${encodeURIComponent(source.category || "news")}&id=${encodeURIComponent(source.id)}`
@@ -92,7 +95,7 @@ export default function StoryGroupCard({ group }: { group: StoryGroup }) {
                 )}
                 <div className="flex-1 min-w-0">
                   <p className="text-xs font-medium text-foreground line-clamp-2 group-hover:text-primary">{source.title}</p>
-                  <p className="text-[10px] text-muted-foreground mt-0.5">{source.author || "Source"}</p>
+                  <p className="text-[10px] text-muted-foreground mt-0.5">{source.author || source.source_name || "Publisher"}</p>
                 </div>
                 <ExternalLink size={12} className="text-muted-foreground flex-shrink-0 mt-1" />
               </Link>
