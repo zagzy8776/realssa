@@ -6,6 +6,7 @@
  */
 
 const crypto = require('crypto');
+const { canonicalizeArticleUrl, headlineSimilarity } = require('./storyIdentity.cjs');
 const { generateSummary, generateSocialHook, generateAIAnalysis, generateEmbedding } = require('./summariser');
 const { pingIndexNow } = require('./indexnow');
 const { pingWebSub } = require('./websub');
@@ -357,7 +358,8 @@ const FEED_CATEGORIES = [
 // ── Helpers ────────────────────────────────────────────────────────────────
 
 function hashUrl(url) {
-  return crypto.createHash('sha256').update(url).digest('hex').slice(0, 64);
+  const canonicalUrl = canonicalizeArticleUrl(url) || String(url || '').trim();
+  return crypto.createHash('sha256').update(canonicalUrl).digest('hex').slice(0, 64);
 }
 
 // Keywords that indicate a logo/icon rather than a real article photo
@@ -564,13 +566,7 @@ function titleKeywords(title) {
 }
 
 function titleSimilarity(titleA, titleB) {
-  const wordsA = new Set(titleKeywords(titleA));
-  const wordsB = new Set(titleKeywords(titleB));
-  if (wordsA.size === 0 || wordsB.size === 0) return 0;
-  let matches = 0;
-  for (const w of wordsA) if (wordsB.has(w)) matches++;
-  // Use the smaller set as denominator — catches cases where one title is a subset
-  return matches / Math.min(wordsA.size, wordsB.size);
+  return headlineSimilarity(titleA, titleB);
 }
 
 // Returns true if a similar story already exists in the recentTitles array
