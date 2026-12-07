@@ -11,10 +11,11 @@ type Insights = {
   entities: { name: string; type: string }[];
 };
 
-export default function ArticleIntelligence({ title, category, sourceText }: {
+export default function ArticleIntelligence({ title, category, sourceText, sourceUrl }: {
   title: string;
   category?: string;
   sourceText: string;
+  sourceUrl?: string;
 }) {
   const [insights, setInsights] = useState<Insights | null>(null);
   const [expanded, setExpanded] = useState(true);
@@ -33,10 +34,22 @@ export default function ArticleIntelligence({ title, category, sourceText }: {
     setLoading(true);
     setError('');
     try {
-      const response = await fetch(apiUrl('/api/article-insights'), {
+      let analysisSource = plainSource;
+      if (sourceUrl) {
+        const sourceResponse = await fetch(apiUrl('/api/extract'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ url: sourceUrl, mode: 'source', fallbackText: sourceText, fallbackTitle: title }),
+        });
+        const sourceData = await sourceResponse.json();
+        if (!sourceResponse.ok || !sourceData.sourceText) throw new Error('The original publisher article could not be extracted in sufficient detail. Try again later.');
+        analysisSource = sourceData.sourceText;
+      }
+      if (analysisSource.split(/\\s+/).filter(Boolean).length < 80) throw new Error('There is not enough original article text to produce a reliable explainer yet.');
+      const response = await fetch(apiUrl('/api/article-insights'),
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ title, category, sourceText: sourceText.slice(0, 12000) }),
+        body: JSON.stringify({ title, category, sourceText: analysisSource.slice(0, 12000) }),
       });
       const data = await response.json();
       if (!response.ok) {
@@ -70,12 +83,12 @@ export default function ArticleIntelligence({ title, category, sourceText }: {
           <p className="mb-4 text-sm leading-6 text-muted-foreground">Get a plain-language explanation, key facts, relevant unknowns and a timeline where the source supports one. The assistant uses the article text provided to it and will identify information the report does not establish.</p>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span className="text-[11px] text-muted-foreground">{wordCount.toLocaleString()} source words · minimum 80</span>
-            <button type="button" onClick={generate} disabled={loading || wordCount < 80} className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-bold text-primary-foreground transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50">
+            <button type="button" onClick={generate} disabled={loading || (wordCount < 80 && !sourceUrl)} className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-bold text-primary-foreground transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50">
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-              {loading ? 'Analysing source…' : 'Explain this article'}
+              {loading ? 'Analysing source…' : sourceUrl ? 'Analyse original report' : 'Explain this article'}
             </button>
           </div>
-          {wordCount < 80 && <p className="mt-2 text-xs text-muted-foreground">A longer extracted article is needed before the assistant can safely explain it.</p>}
+          {wordCount < 80 && <p className="mt-2 text-xs text-muted-foreground">Open the original report to retrieve enough source text before generating a reliable explanation.</p>}
           {error && <p role="alert" className="mt-3 flex items-start gap-2 text-sm text-destructive"><CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />{error}</p>}
         </div>
       ) : expanded ? (
