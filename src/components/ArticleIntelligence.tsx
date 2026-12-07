@@ -11,11 +11,12 @@ type Insights = {
   entities: { name: string; type: string }[];
 };
 
-export default function ArticleIntelligence({ title, category, sourceText, sourceUrl }: {
+export default function ArticleIntelligence({ title, category, sourceText, sourceUrl, sourceName }: {
   title: string;
   category?: string;
   sourceText: string;
   sourceUrl?: string;
+  sourceName?: string;
 }) {
   const [insights, setInsights] = useState<Insights | null>(null);
   const [expanded, setExpanded] = useState(true);
@@ -73,6 +74,7 @@ export default function ArticleIntelligence({ title, category, sourceText, sourc
           <div className="min-w-0">
             <h2 className="font-extrabold tracking-tight">RealSSA Intelligence</h2>
             <p className="text-xs text-muted-foreground">An evidence-grounded explainer of this report</p>
+            {sourceUrl && <p className="mt-1 truncate text-[11px] text-muted-foreground">Based on reporting from <a href={sourceUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-primary hover:underline">{sourceName || 'the original publisher'}</a></p>}
           </div>
         </div>
         {insights && <button type="button" onClick={() => setExpanded(value => !value)} aria-expanded={expanded} className="rounded-lg p-2 text-muted-foreground hover:bg-muted">{expanded ? <ChevronUp className="h-5 w-5" /> : <ChevronDown className="h-5 w-5" />}</button>}
