@@ -538,6 +538,7 @@ const ArticlePage = () => {
               category={article.category}
               sourceText={readerContent || (article as any).content || article.excerpt || (article as any).ai_summary || ''}
               sourceUrl={sourceUrl && sourceUrl !== '#' ? sourceUrl : undefined}
+              sourceName={(article as any).sourceName || (article as any).source_name || (article as any).publisher || undefined}
             />
 
             {/* Ambient Presence (The Ghost Thread) */}
