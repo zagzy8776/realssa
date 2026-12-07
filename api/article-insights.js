@@ -1,5 +1,21 @@
 const { generateArticleInsights } = require('../backend/services/articleInsights.cjs');
 
+const requestWindows = new Map();
+function allowRequest(ip) {
+  const now = Date.now();
+  const key = String(ip || 'unknown').slice(0, 120);
+  const recent = (requestWindows.get(key) || []).filter(time => now - time < 60_000);
+  if (recent.length >= 6) return false;
+  recent.push(now);
+  requestWindows.set(key, recent);
+  if (requestWindows.size > 5000) {
+    for (const [address, times] of requestWindows) {
+      if (!times.some(time => now - time < 60_000)) requestWindows.delete(address);
+    }
+  }
+  return true;
+}
+
 function bodyOf(req) {
   if (req.body && typeof req.body === 'object') return req.body;
   if (typeof req.body === 'string') {
@@ -17,6 +33,9 @@ module.exports = async function handler(req, res) {
 
   if (req.method === 'OPTIONS') return res.status(204).end();
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+
+  const ip = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown').split(',')[0].trim();
+  if (!allowRequest(ip)) return res.status(429).json({ error: 'rate_limited', retryAfterSeconds: 60 });
 
   const body = bodyOf(req);
   const title = String(body.title || '').trim().slice(0, 400);
