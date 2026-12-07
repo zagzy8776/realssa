@@ -197,8 +197,47 @@ async function getShowSeason(showId, seasonNumber) {
   }
 }
 
+
+/**
+ * Discover recently released films and newly aired series worldwide.
+ * The rolling date window keeps the featured pick genuinely recent.
+ */
+async function getRecentReleases(page = 1) {
+  const now = new Date();
+  const today = now.toISOString().slice(0, 10);
+  const from = new Date(now.getTime() - 120 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const cacheKey = `tmdb:recent-releases:${today}:p${page}`;
+  const cached = await redisService.getCached(cacheKey);
+  if (cached) return cached;
+
+  const discover = async (kind) => {
+    const isMovie = kind === 'movie';
+    const response = await tmdbClient.get(`/discover/${isMovie ? 'movie' : 'tv'}`, {
+      params: getParams({
+        page,
+        sort_by: isMovie ? 'primary_release_date.desc' : 'first_air_date.desc',
+        [isMovie ? 'primary_release_date.gte' : 'first_air_date.gte']: from,
+        [isMovie ? 'primary_release_date.lte' : 'first_air_date.lte']: today,
+        'vote_count.gte': 10,
+        include_adult: false,
+        include_video: false,
+        language: 'en-US'
+      })
+    });
+    return (response.data.results || []).map(item => ({ ...item, media_type: kind }));
+  };
+
+  const [movies, shows] = await Promise.all([discover('movie'), discover('tv')]);
+  const results = await Promise.all([...movies, ...shows].map(processMediaImages));
+  results.sort((a, b) => Date.parse(b.release_date || b.first_air_date || '') - Date.parse(a.release_date || a.first_air_date || ''));
+  const data = { page, results, total_pages: Math.max(1, Math.min(20, page + 1)) };
+  await redisService.setCached(cacheKey, data, 60 * 60 * 3);
+  return data;
+}
+
 module.exports = {
   getTrending,
+  getRecentReleases,
   searchCatalog,
   getMovieDetails,
   getShowDetails,
