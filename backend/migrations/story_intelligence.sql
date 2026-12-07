@@ -33,3 +33,7 @@ CREATE INDEX IF NOT EXISTS idx_story_cluster_articles_article
 
 -- Backfill is intentionally deferred: legacy story_hash values are publisher-specific
 -- and should not be treated as reliable cross-publisher cluster identities.
+
+-- Supports the bounded 30-day article-retention sweep.
+CREATE INDEX IF NOT EXISTS idx_rss_articles_published_at
+  ON rss_articles (published_at);
