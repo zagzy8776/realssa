@@ -89,15 +89,6 @@ module.exports = async function handler(req, res) {
     });
 
     if (article) article.textContent = cleanArticleText(article.textContent);
-    if (body.mode === 'source') {
-      return sendArticle({
-        title: article.title || fallbackTitle || target.hostname,
-        sourceText: article.textContent,
-        siteName: article.siteName || target.hostname.replace(/^www\\./, ''),
-        sourceUrl: article.sourceUrl || target.toString(),
-      });
-    }
-
     if (!article || !article.textContent || article.textContent.trim().length < 20) {
       // Absolute last resort: still return something readable if client sent excerpt/title
       const rescue = cleanArticleText(fallbackText || fallbackTitle).split(/\s+/).slice(0, 55).join(' ');
@@ -124,6 +115,15 @@ module.exports = async function handler(req, res) {
         error: 'Article content could not be extracted',
         url: target.toString(),
         retryable: true,
+      });
+    }
+
+    if (body.mode === 'source') {
+      return sendArticle({
+        title: article.title || fallbackTitle || target.hostname,
+        sourceText: article.textContent,
+        siteName: article.siteName || target.hostname.replace(/^www\\./, ''),
+        sourceUrl: article.sourceUrl || target.toString(),
       });
     }
 
