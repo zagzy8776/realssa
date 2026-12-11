@@ -3393,14 +3393,16 @@ app.get('/api/feed/foryou', async (req, res) => {
   try {
     const deviceId = req.query.deviceId ? String(req.query.deviceId) : null;
     const cursor = req.query.cursor ? String(req.query.cursor) : null; // ISO timestamp of last seen article
-    const limit = 20;
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 50));
 
     // Parse exclude list (article IDs already shown to this device in this session)
     const excludeIds = req.query.exclude
       ? String(req.query.exclude).split(',').map(s => s.trim()).filter(Boolean)
       : [];
 
-    if (!process.env.DATABASE_URL) return res.json({ articles: [], nextCursor: null });
+    if (!process.env.DATABASE_URL || !pool) {
+      return res.status(503).json({ error: 'News database is not configured', retryable: false });
+    }
 
     // Fetch this device's category affinity scores
     let affinityMap = {};
@@ -3461,7 +3463,7 @@ app.get('/api/feed/foryou', async (req, res) => {
               content_type,
               '5 min read' AS read_time
        FROM rss_articles
-       WHERE image IS NOT NULL AND image != '' ${excludeClause}
+       WHERE 1=1 ${excludeClause}
        ORDER BY ${orderBy}
        LIMIT ${limitParam}`,
       params
@@ -3490,7 +3492,7 @@ app.get('/api/feed/foryou', async (req, res) => {
     res.json({ articles, nextCursor });
   } catch (err) {
     console.error('[ForYou Feed] Error:', err.message);
-    res.status(500).json({ articles: [], nextCursor: null });
+    res.status(503).json({ error: 'News feed temporarily unavailable', retryable: true });
   }
 });
 
