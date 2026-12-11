@@ -84,7 +84,7 @@ export default function BreakingNowRail({ excludeIds = [], onLoaded }: BreakingN
           {articles.map((article) => (
             <div
               key={article.id}
-              className="flex-none w-56 sm:w-64 snap-start"
+              className="flex-none w-72 sm:w-80 lg:w-96 snap-start"
             >
               <NewsCard
                 id={article.id}
