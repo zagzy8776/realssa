@@ -380,17 +380,32 @@ app.post('/api/cron/ingest', async (req, res) => {
     crypto.timingSafeEqual(expectedBuffer, suppliedBuffer));
   if (!authorized) return res.status(401).json({ success: false, error: 'Unauthorized' });
 
-  const category = String(req.query.category || '').trim().toLowerCase();
+  // Use the original full ingestion engine. The fast cron helper contains a
+  // deliberately small legacy feed list and is not the production global feed
+  // registry. A missing category means the normal core + rotating country cycle.
+  const category = req.query.category ? String(req.query.category).trim().toLowerCase() : null;
   try {
-    const { ingestCronCategory, cronCategories } = require('./services/cronIngestionFast');
-    if (!cronCategories.includes(category)) {
-      return res.status(400).json({ success: false, error: 'Unsupported or missing category', allowedCategories: cronCategories });
-    }
-    const result = await ingestCronCategory(category);
-    return res.status(200).json({ success: true, completed: true, ...result, timestamp: new Date().toISOString() });
+    const Parser = require('rss-parser');
+    const rssParser = new Parser({
+      timeout: 10000,
+      customFields: {
+        item: [
+          ['media:content', 'media:content', { keepArray: true }],
+          ['media:group', 'media:group', { keepArray: true }],
+          ['media:thumbnail', 'media:thumbnail', { keepArray: true }],
+          ['enclosure', 'enclosure'],
+          ['content:encoded', 'content:encoded'],
+          ['description', 'description'],
+          ['summary', 'summary']
+        ]
+      }
+    });
+    const { ingestAllFeeds } = require('./services/ingestion');
+    const result = await ingestAllFeeds(pool, rssParser, category);
+    return res.status(200).json({ success: true, completed: true, category: category || 'all', ...result, timestamp: new Date().toISOString() });
   } catch (error) {
-    console.error('[RSS Cron] Ingestion failed:', category, error.message);
-    return res.status(500).json({ success: false, completed: false, category, error: error.message, timestamp: new Date().toISOString() });
+    console.error('[RSS Cron] Full ingestion failed:', category || 'all', error.message);
+    return res.status(500).json({ success: false, completed: false, category: category || 'all', error: error.message, timestamp: new Date().toISOString() });
   }
 });
 
