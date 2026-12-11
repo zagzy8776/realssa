@@ -195,21 +195,20 @@ BUFFER_FILE_IDS=your_buffer_profile_ids
    # Paste into Neon SQL Editor
    ```
 
-### Cron Jobs Setup
+### Cron Jobs Setup (Cloudflare)
 
-Use [cron-job.org](https://cron-job.org) or similar:
+The Cloudflare Worker serves the static app and proxies `/api/*`, `/rss*`, and dynamic sitemap requests to `https://api.realssanews.com.ng`. RSS ingestion runs through a Cloudflare Cron Trigger (one category per minute, rotating through the categories supported by `backend/services/cronIngestionFast.js`).
 
-**Job 1: RSS Ingestion (Every 30 minutes)**
-```
-URL: https://www.realssanews.com.ng/api/cron/ingest?secret=YOUR_CRON_SECRET
-Schedule: */30 * * * *
-```
+Set the **same strong random secret** in both places:
 
-**Job 2: AI Summarization (Every hour)**
-```
-URL: https://www.realssanews.com.ng/api/cron/summarize?secret=YOUR_CRON_SECRET
-Schedule: 0 * * * *
-```
+1. On the persistent backend host (Fly.io), set `CRON_SECRET`.
+2. In Cloudflare, open **Workers & Pages → realssa → Settings → Variables and Secrets**, add `CRON_SECRET` as an encrypted secret, using exactly the same value.
+
+The backend exposes authenticated `POST /api/cron/ingest?category=<category>`. The Worker supplies the bearer token; do not put the secret in a URL or commit it to Git.
+
+The Worker Cron Trigger is configured in `wrangler.jsonc` to run every minute. After deployment, verify a run in **Workers → realssa → Logs**. If the secret is absent or mismatched, ingestion will return 401 and the Worker logs will show the failure.
+
+AI summarization remains a separate job. Configure it on your scheduler to call `POST https://api.realssanews.com.ng/api/cron/summarize` with `Authorization: Bearer <same CRON_SECRET>` once per hour, if that endpoint is enabled on the deployed backend.
 
 See [AI_SUMMARIZATION_SETUP.md](./AI_SUMMARIZATION_SETUP.md) for detailed setup instructions.
 
