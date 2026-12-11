@@ -74,9 +74,6 @@ process.on('unhandledRejection', (reason) => {
 if (!process.env.JWT_SECRET) {
   process.env.JWT_SECRET = 'realssa-jwt-secret-2026';
 }
-if (!process.env.CRON_SECRET) {
-  process.env.CRON_SECRET = 'realssa-cron-secret-2026';
-}
 
 // Neon PostgreSQL connection (Articles/Main)
 const pool = process.env.DATABASE_URL
@@ -366,6 +363,37 @@ app.use('/api/', apiLimiter);
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 app.use(express.text({ type: ['text/plain', 'application/json', 'text/*'], limit: '10mb' }));
+
+// Authenticated RSS ingestion endpoint used by Cloudflare Cron Triggers.
+// One category per invocation keeps feed fetching within the platform timeout.
+app.post('/api/cron/ingest', async (req, res) => {
+  const configured = process.env.CRON_SECRET || process.env.CRON_JOB_SECRET || '';
+  const authorization = req.get('authorization') || '';
+  const supplied = authorization.startsWith('Bearer ')
+    ? authorization.slice(7)
+    : (req.get('x-cron-secret') || '');
+  const crypto = require('crypto');
+  const expectedBuffer = Buffer.from(configured);
+  const suppliedBuffer = Buffer.from(supplied);
+  const authorized = Boolean(configured && supplied &&
+    expectedBuffer.length === suppliedBuffer.length &&
+    crypto.timingSafeEqual(expectedBuffer, suppliedBuffer));
+  if (!authorized) return res.status(401).json({ success: false, error: 'Unauthorized' });
+
+  const category = String(req.query.category || '').trim().toLowerCase();
+  try {
+    const { ingestCronCategory, cronCategories } = require('./services/cronIngestionFast');
+    if (!cronCategories.includes(category)) {
+      return res.status(400).json({ success: false, error: 'Unsupported or missing category', allowedCategories: cronCategories });
+    }
+    const result = await ingestCronCategory(category);
+    return res.status(200).json({ success: true, completed: true, ...result, timestamp: new Date().toISOString() });
+  } catch (error) {
+    console.error('[RSS Cron] Ingestion failed:', category, error.message);
+    return res.status(500).json({ success: false, completed: false, category, error: error.message, timestamp: new Date().toISOString() });
+  }
+});
+
 
 // High-Concurrency Shock-Absorber Telemetry Endpoint
 app.post('/api/telemetry', async (req, res) => {
