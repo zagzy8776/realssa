@@ -129,15 +129,23 @@ module.exports = async function handler(req, res) {
 
     if ((!article.partial || body.mode === 'summary') && article.textContent.split(/\s+/).length >= 80) {
       try {
-        const { generateAIAnalysis } = require('./summariser');
-        const analysis = await generateAIAnalysis(article.title || fallbackTitle, article.textContent);
+        const { generateAIAnalysis, rewriteArticle } = require('./summariser');
         const source = article.textContent;
-        if (analysis.generated) {
+        // Use the dedicated grounded article writer first; summaries are the fallback.
+        const rewrittenHtml = await rewriteArticle(article.title || fallbackTitle, source);
+        const rewrittenText = cleanArticleText(rewrittenHtml || '');
+        if (rewrittenHtml && rewrittenText.split(/\s+/).length >= 80 && !copiesSource(rewrittenText, source)) {
           generated = true;
-          article = { ...article, textContent: analysis.summary,
-            htmlContent: analysis.summary.split(/\n\s*\n/).map(p => `<p>${escapeHtml(p)}</p>`).join('') };
+          article = { ...article, textContent: rewrittenText, htmlContent: rewrittenHtml };
+        } else {
+          const analysis = await generateAIAnalysis(article.title || fallbackTitle, source);
+          if (analysis.generated) {
+            generated = true;
+            article = { ...article, textContent: analysis.summary,
+              htmlContent: analysis.summary.split(/\n\s*\n/).map(p => `<p>${escapeHtml(p)}</p>`).join('') };
+          }
         }
-        await saveEnrichment(target.toString(), { title: article.title || fallbackTitle, source: article.partial ? null : source.slice(0, 24000), summary: analysis.generated ? analysis.summary : null, image: article.image || fallbackImage });
+        await saveEnrichment(target.toString(), { title: article.title || fallbackTitle, source: article.partial ? null : source.slice(0, 24000), summary: generated ? article.textContent : null, image: article.image || fallbackImage });
       } catch (error) { console.warn('[Reader] Enrichment unavailable:', error.code || error.name); }
     }
     const text = generated ? article.textContent.trim() : article.textContent.trim().split(/\s+/).slice(0, 55).join(" ");
