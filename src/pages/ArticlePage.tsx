@@ -21,7 +21,7 @@ import DOMPurify from 'dompurify';
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
-import { ShieldCheck, ShieldAlert, Users, AlertTriangle } from "lucide-react";
+import { ShieldCheck, ShieldAlert, Users } from "lucide-react";
 import { ArrowLeft, Share2, Facebook, Twitter, Mail, Copy, Heart, MessageCircle, Send, ExternalLink } from "lucide-react";
 import { trackArticleRead } from "@/lib/userPreferences";
 import { useEventHaptics } from "@/hooks/useEventHaptics";
@@ -528,7 +528,6 @@ const ArticlePage = () => {
             {/* Parser Error State */}
             {parseError && !readerContent && (
               <div className="my-6 p-5 bg-red-950/20 border border-red-900/50 text-red-400 rounded-xl text-center text-sm">
-                <AlertTriangle className="inline-block h-4 w-4 mr-2 align-text-bottom" />
                 The RealSSA summary is unavailable right now.
                 <button className="ml-2 py-2 font-semibold underline" onClick={() => setReaderAttempt(n => n + 1)}>Try again</button>
               </div>
