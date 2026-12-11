@@ -617,7 +617,12 @@ app.get('/api/health', async (req, res) => {
 app.get('/api/rss/articles', async (req, res) => {
   const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 20));
   try {
-    if (!pool) return res.json([]);
+    if (!pool) {
+      return res.status(503).json({
+        error: 'News database is not configured',
+        retryable: false
+      });
+    }
     const result = await pool.query(
       `SELECT 'rss-' || id AS id, title, COALESCE(ai_summary, original_excerpt) AS excerpt,
               category, image, source_name AS author, external_link, published_at AS date,
