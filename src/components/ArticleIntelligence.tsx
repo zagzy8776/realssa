@@ -23,13 +23,13 @@ export default function ArticleIntelligence({ title, category, sourceText, sourc
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const plainSource = sourceText
-    .replace(/<script\\b[^>]*>[\\s\\S]*?<\\/script>/gi, ' ')
-    .replace(/<style\\b[^>]*>[\\s\\S]*?<\\/style>/gi, ' ')
+    .replace(/<script\b[^>]*>[\s\\S]*?<\/script>/gi, ' ')
+    .replace(/<style\b[^>]*>[\s\\S]*?<\/style>/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;|&amp;|&quot;|&#39;|&lt;|&gt;/g, ' ')
-    .replace(/\\s+/g, ' ')
+    .replace(/\s+/g, ' ')
     .trim();
-  const wordCount = plainSource.split(/\\s+/).filter(Boolean).length;
+  const wordCount = plainSource.split(/\s+/).filter(Boolean).length;
 
   const generate = async () => {
     setLoading(true);
@@ -46,8 +46,8 @@ export default function ArticleIntelligence({ title, category, sourceText, sourc
         if (!sourceResponse.ok || !sourceData.sourceText) throw new Error('The original publisher article could not be extracted in sufficient detail. Try again later.');
         analysisSource = sourceData.sourceText;
       }
-      if (analysisSource.split(/\\s+/).filter(Boolean).length < 80) throw new Error('There is not enough original article text to produce a reliable explainer yet.');
-      const response = await fetch(apiUrl('/api/article-insights'),
+      if (analysisSource.split(/\s+/).filter(Boolean).length < 80) throw new Error('There is not enough original article text to produce a reliable explainer yet.');
+      const response = await fetch(apiUrl('/api/article-insights'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ title, category, sourceText: analysisSource.slice(0, 12000) }),
