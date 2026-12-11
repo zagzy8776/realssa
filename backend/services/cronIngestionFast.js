@@ -117,6 +117,16 @@ const FEEDS = {
   ]
 };
 
+// Load the full country registry used by the main ingestion service.
+// The cron endpoint accepts country slugs as categories so the edge scheduler
+// can rotate through every country instead of only the small legacy FEEDS list.
+const WORLD_COUNTRY_FEEDS = require('../data/world_feeds.json');
+for (const [countrySlug, country] of Object.entries(WORLD_COUNTRY_FEEDS)) {
+  const countryUrls = Array.isArray(country?.urls) ? country.urls.filter(Boolean) : [];
+  if (!countryUrls.length) continue;
+  FEEDS[countrySlug] = [...new Set([...(FEEDS[countrySlug] || []), ...countryUrls])];
+}
+
 const parser = new Parser({
   timeout: FEED_TIMEOUT_MS,
   customFields: {
