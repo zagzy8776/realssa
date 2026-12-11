@@ -18,7 +18,4 @@
       "/cinema-sitemap.xml"
     ]
   },
-  "triggers": {
-    "crons": ["* * * * *"]
-  }
 }
