@@ -84,7 +84,8 @@
     "vaul": "^0.9.9",
     "zod": "^3.25.76",
     "@capacitor/core": "^8.1.0",
-    "@capgo/capacitor-updater": "^8.50.2"
+    "@capgo/capacitor-updater": "^8.50.2",
+    "semver": "^7.8.6"
   },
   "devDependencies": {
     "jsdom": "^20.0.3",
