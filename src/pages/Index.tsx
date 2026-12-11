@@ -305,7 +305,7 @@ const Index = () => {
     try {
       const deviceId = localStorage.getItem('realssa_device_uuid') || '';
       const excludeList = Array.from(seenFeedIds.current).slice(-100).join(',');
-      const params = new URLSearchParams({ limit: '100', candidates: '1' });
+      const params = new URLSearchParams({ limit: '250', candidates: '1' });
       if (deviceId) params.set('deviceId', deviceId);
       if (feedCursor) params.set('cursor', feedCursor);
       if (excludeList) params.set('exclude', excludeList);
