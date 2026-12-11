@@ -3393,7 +3393,7 @@ app.get('/api/feed/foryou', async (req, res) => {
   try {
     const deviceId = req.query.deviceId ? String(req.query.deviceId) : null;
     const cursor = req.query.cursor ? String(req.query.cursor) : null; // ISO timestamp of last seen article
-    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 50));
+    const limit = Math.min(250, Math.max(1, parseInt(req.query.limit, 10) || 100));
 
     // Parse exclude list (article IDs already shown to this device in this session)
     const excludeIds = req.query.exclude
