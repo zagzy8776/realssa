@@ -303,9 +303,16 @@ async function ingestCronCategory(category) {
     throw new Error(`Unsupported cron category: ${normalizedCategory}`);
   }
 
-  // Rotate which feeds we hit so successive cron runs cover the full set
-  // without blowing the 30s external cron timeout.
-  const urls = shuffle(allUrls).slice(0, Math.min(MAX_FEEDS_PER_RUN, allUrls.length));
+  // Deterministic window rotation: unlike random shuffling, this guarantees
+  // every registered URL is selected over successive country/category cycles.
+  // The edge scheduler visits every category once per CRON_CATEGORIES cycle.
+  const categoryCycleMinutes = Math.max(1, Object.keys(FEEDS).length);
+  const categoryCycle = Math.floor(Date.now() / (60 * 1000 * categoryCycleMinutes));
+  const windowSize = Math.min(MAX_FEEDS_PER_RUN, allUrls.length);
+  const startIndex = (categoryCycle * windowSize) % allUrls.length;
+  const urls = Array.from({ length: windowSize }, (_, index) =>
+    allUrls[(startIndex + index) % allUrls.length]
+  );
   const startedAt = Date.now();
   const feeds = await Promise.all(urls.map(fetchFeed));
   const successfulFeeds = feeds.filter(Boolean);
