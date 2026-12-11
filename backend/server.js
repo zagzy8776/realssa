@@ -184,11 +184,8 @@ if (process.env.DATABASE_URL) {
 
         // Cleanup and modify rss_articles
         try {
-          const deletePunchResult = await pool.query(`
-            DELETE FROM rss_articles 
-            WHERE source_name ~* 'punch' OR external_link ~* 'punchng.com'
-          `);
-          console.log(`🧹 Database startup check: deleted ${deletePunchResult.rowCount} Punch articles.`);
+          // Preserve historical publisher articles during startup. Feed cleanup
+          // must never delete an entire publisher's archive from the live database.
 
           await pool.query(`ALTER TABLE rss_articles ADD COLUMN IF NOT EXISTS full_content TEXT;`);
           await pool.query(`ALTER TABLE rss_articles ADD COLUMN IF NOT EXISTS has_embedding BOOLEAN DEFAULT false;`);
@@ -632,8 +629,11 @@ app.get('/api/rss/articles', async (req, res) => {
     );
     return res.json(result.rows || []);
   } catch (error) {
-    console.warn('[RSS Articles] API unavailable:', error.message);
-    return res.json([]);
+    console.error('[RSS Articles] Database query failed:', error.message);
+    return res.status(503).json({
+      error: 'News database temporarily unavailable',
+      retryable: true
+    });
   }
 });
 
@@ -1218,7 +1218,11 @@ app.get('/api/articles', async (req, res) => {
           needsSummary: !row.ai_summary && row.content_type === 'article'
         }));
       } catch (dbError) {
-        console.warn('DB query failed, using JSON only:', dbError.message);
+        console.error('[Articles] News database query failed:', dbError.message);
+        return res.status(503).json({
+          error: 'News database temporarily unavailable',
+          retryable: true
+        });
       }
     }
 
