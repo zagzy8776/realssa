@@ -10,222 +10,10 @@ const API_ORIGINS = [
   "https://api.realssanews.com.ng",
 ];
 
-const CRON_CATEGORIES = [
-  "nigerian-news",
-  "ghana",
-  "kenya",
-  "south-africa",
-  "uk",
-  "usa",
-  "world",
-  "crypto",
-  "culture",
-  "entertainment",
-  "sports",
-  "business",
-  "tech",
-  "jobs",
-  "lifestyle",
-  "science",
-  "algeria",
-  "angola",
-  "benin",
-  "botswana",
-  "burkina-faso",
-  "burundi",
-  "cabo-verde",
-  "cameroon",
-  "central-african-republic",
-  "chad",
-  "comoros",
-  "democratic-republic-of-the-congo",
-  "republic-of-the-congo",
-  "djibouti",
-  "egypt",
-  "equatorial-guinea",
-  "eritrea",
-  "eswatini",
-  "ethiopia",
-  "gabon",
-  "gambia",
-  "guinea",
-  "guinea-bissau",
-  "ivory-coast",
-  "lesotho",
-  "liberia",
-  "libya",
-  "madagascar",
-  "malawi",
-  "mali",
-  "mauritania",
-  "mauritius",
-  "morocco",
-  "mozambique",
-  "namibia",
-  "niger",
-  "nigeria",
-  "rwanda",
-  "sao-tome-and-principe",
-  "senegal",
-  "seychelles",
-  "sierra-leone",
-  "somalia",
-  "south-sudan",
-  "sudan",
-  "tanzania",
-  "togo",
-  "tunisia",
-  "uganda",
-  "zambia",
-  "zimbabwe",
-  "afghanistan",
-  "armenia",
-  "azerbaijan",
-  "bahrain",
-  "bangladesh",
-  "bhutan",
-  "brunei",
-  "cambodia",
-  "china",
-  "cyprus",
-  "georgia",
-  "india",
-  "indonesia",
-  "iran",
-  "iraq",
-  "israel",
-  "japan",
-  "jordan",
-  "kazakhstan",
-  "kuwait",
-  "kyrgyzstan",
-  "laos",
-  "lebanon",
-  "malaysia",
-  "maldives",
-  "mongolia",
-  "myanmar",
-  "nepal",
-  "north-korea",
-  "oman",
-  "pakistan",
-  "palestine",
-  "philippines",
-  "qatar",
-  "saudi-arabia",
-  "singapore",
-  "south-korea",
-  "sri-lanka",
-  "syria",
-  "taiwan",
-  "tajikistan",
-  "thailand",
-  "timor-leste",
-  "turkey",
-  "turkmenistan",
-  "uzbekistan",
-  "vietnam",
-  "yemen",
-  "albania",
-  "andorra",
-  "austria",
-  "belarus",
-  "belgium",
-  "bulgaria",
-  "croatia",
-  "czech-republic",
-  "denmark",
-  "estonia",
-  "finland",
-  "france",
-  "germany",
-  "greece",
-  "hungary",
-  "iceland",
-  "ireland",
-  "italy",
-  "kosovo",
-  "latvia",
-  "liechtenstein",
-  "lithuania",
-  "luxembourg",
-  "malta",
-  "moldova",
-  "monaco",
-  "montenegro",
-  "netherlands",
-  "north-macedonia",
-  "norway",
-  "poland",
-  "portugal",
-  "romania",
-  "russia",
-  "san-marino",
-  "serbia",
-  "slovakia",
-  "slovenia",
-  "spain",
-  "sweden",
-  "switzerland",
-  "ukraine",
-  "vatican-city",
-  "antigua-and-barbuda",
-  "bahamas",
-  "barbados",
-  "belize",
-  "canada",
-  "costa-rica",
-  "cuba",
-  "dominica",
-  "dominican-republic",
-  "el-salvador",
-  "grenada",
-  "guatemala",
-  "haiti",
-  "honduras",
-  "jamaica",
-  "mexico",
-  "nicaragua",
-  "panama",
-  "saint-kitts-and-nevis",
-  "saint-lucia",
-  "saint-vincent-and-the-grenadines",
-  "trinidad-and-tobago",
-  "argentina",
-  "bolivia",
-  "brazil",
-  "chile",
-  "colombia",
-  "ecuador",
-  "guyana",
-  "paraguay",
-  "peru",
-  "suriname",
-  "uruguay",
-  "venezuela",
-  "australia",
-  "fiji",
-  "kiribati",
-  "marshall-islands",
-  "micronesia",
-  "nauru",
-  "new-zealand",
-  "palau",
-  "papua-new-guinea",
-  "samoa",
-  "solomon-islands",
-  "tonga",
-  "tuvalu",
-  "vanuatu",
-  "cape-verde",
-  "pan-asia",
-  "uae",
-  "pan-europe",
-  "bosnia",
-  "vatican",
-  "pan-north-america",
-  "pan-south-america"
-];
+// The full ingestion engine schedules every core category plus a rotating
+// set of country feeds. Run it as one coordinated cycle, not one tiny legacy
+// category per minute.
+const INGESTION_INTERVAL_MINUTES = 15;
 
 const DYNAMIC_PATHS = [
   "/sitemap.xml",
@@ -331,22 +119,6 @@ export default {
       });
     }
 
-    if (request.method === "GET") {
-      if (
-        url.pathname === "/api/articles" ||
-        url.pathname === "/api/articles/featured" ||
-        url.pathname === "/api/articles/most-read" ||
-        url.pathname === "/api/articles/trending" ||
-        url.pathname === "/api/stories/grouped" ||
-        url.pathname === "/api/notifications"
-      ) {
-        return jsonResponse(200, []);
-      }
-      if (url.pathname === "/api/sports/matches") {
-        return jsonResponse(200, { matches: [], count: 0, generatedAt: new Date().toISOString() });
-      }
-    }
-
     return jsonResponse(503, {
       error: "Backend temporarily unavailable",
       retryable: true,
@@ -360,42 +132,39 @@ export default {
       return;
     }
 
+    const minute = new Date(controller.scheduledTime).getUTCMinutes();
+    if (minute % INGESTION_INTERVAL_MINUTES !== 0) return;
+
     const origins = [];
     if (env.API_ORIGIN) origins.push(String(env.API_ORIGIN).replace(/\/$/, ""));
-    for (const o of API_ORIGINS) {
-      if (!origins.includes(o)) origins.push(o);
+    for (const origin of API_ORIGINS) {
+      if (!origins.includes(origin)) origins.push(origin);
     }
 
-    const minute = Math.floor(controller.scheduledTime / 60000);
-    const category = CRON_CATEGORIES[minute % CRON_CATEGORIES.length];
-
-    ctx.waitUntil(
-      (async () => {
-        let lastError = null;
-        for (const origin of origins) {
-          const endpoint = new URL("/api/cron/ingest", origin);
-          endpoint.searchParams.set("category", category);
-          try {
-            const response = await fetch(endpoint.toString(), {
-              method: "POST",
-              headers: {
-                Authorization: `Bearer ${env.CRON_SECRET}`,
-                Accept: "application/json",
-              },
-            });
-            const body = await response.text();
-            if (!response.ok) {
-              lastError = `RSS cron ${category} via ${origin} failed (${response.status}): ${body.slice(0, 300)}`;
-              continue;
-            }
-            console.log(`RSS cron ${category} via ${origin}: ${body.slice(0, 500)}`);
-            return;
-          } catch (error) {
-            lastError = `${origin}: ${error.message}`;
+    ctx.waitUntil((async () => {
+      let lastError = null;
+      for (const origin of origins) {
+        const endpoint = new URL("/api/cron/ingest", origin);
+        try {
+          const response = await fetch(endpoint.toString(), {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${env.CRON_SECRET}`,
+              Accept: "application/json",
+            },
+          });
+          const body = await response.text();
+          if (!response.ok) {
+            lastError = `Full RSS ingestion via ${origin} failed (${response.status}): ${body.slice(0, 500)}`;
+            continue;
           }
+          console.log(`Full global RSS ingestion cycle via ${origin}: ${body.slice(0, 1000)}`);
+          return;
+        } catch (error) {
+          lastError = `${origin}: ${error.message}`;
         }
-        console.error(lastError || "RSS cron failed on all origins");
-      })()
-    );
-  },
+      }
+      console.error(lastError || "Full RSS ingestion failed on all origins");
+    })());
+  }
 };
