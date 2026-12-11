@@ -28,12 +28,18 @@ export default function BreakingNowRail({ excludeIds = [], onLoaded }: BreakingN
   useEffect(() => { onLoadedRef.current = onLoaded; }, [onLoaded]);
   useEffect(() => {
     const excluded = new Set(excludeKey.split(','));
-    fetch(apiUrl('/api/news/breaking?diverse=true'))
+    fetch(apiUrl(`/api/news/breaking?diverse=true&ai=false&refresh=${Date.now()}`))
       .then(r => r.ok ? r.json() : [])
       .then(data => {
         if (Array.isArray(data)) {
           const filtered = data.filter(a => !excluded.has(a.id));
-          const top = rankFeed(filtered, getReaderProfile()).slice(0, 5);
+          const candidates = rankFeed(filtered, getReaderProfile());
+          // Rotate the five visible stories on each visit instead of repeating the same top five.
+          for (let i = candidates.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
+          }
+          const top = candidates.slice(0, 5);
           setArticles(top);
           if (onLoadedRef.current && top.length > 0) {
             onLoadedRef.current(top.map(a => a.id));
@@ -69,7 +75,7 @@ export default function BreakingNowRail({ excludeIds = [], onLoaded }: BreakingN
             className="text-[#8C8494] text-[11px] font-mono uppercase tracking-[0.03em] hidden sm:block"
             style={{ fontFamily: "'IBM Plex Mono', 'JetBrains Mono', monospace" }}
           >
-            · UPDATED EVERY 30 MINUTES — {articles.length} FRESH STORIES
+            · ROTATING STORIES — {articles.length} FRESH STORIES
           </p>
         </div>
 
