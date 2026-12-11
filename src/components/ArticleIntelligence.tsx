@@ -23,8 +23,8 @@ export default function ArticleIntelligence({ title, category, sourceText, sourc
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const plainSource = sourceText
-    .replace(/<script\b[^>]*>[\s\\S]*?<\/script>/gi, ' ')
-    .replace(/<style\b[^>]*>[\s\\S]*?<\/style>/gi, ' ')
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;|&amp;|&quot;|&#39;|&lt;|&gt;/g, ' ')
     .replace(/\s+/g, ' ')
