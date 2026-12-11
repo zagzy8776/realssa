@@ -28,12 +28,13 @@ export default function MoreArticleStories({ excludeIds, excludeUrls, initialSto
   const [started, setStarted] = useState(false);
   const feed = useInfiniteQuery({
     queryKey: ['reader-more-stories'],
-    initialPageParam: '0',
+    initialPageParam: '',
     enabled: started,
     staleTime: 60000,
     retry: false,
     queryFn: async ({ pageParam, signal }): Promise<{ articles: Story[]; nextCursor: string | null }> => {
-      const params = new URLSearchParams({ limit: '12', candidates: '1', cursor: pageParam });
+      const params = new URLSearchParams({ limit: '50', candidates: '1' });
+      if (pageParam) params.set('cursor', pageParam);
       const response = await fetch(apiUrl(`/api/feed/foryou?${params}`), { signal });
       if (!response.ok) throw new Error('Feed unavailable');
       const data = await response.json();
