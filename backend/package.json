@@ -14,9 +14,10 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "bump": "node bump_version.js",
-    "worker": "node --max-old-space-size=450 worker.js",
     "worker:dev": "cross-env NODE_ENV=development nodemon --watch backend --watch src --max-old-space-size=1024 worker.js",
-    "worker:prod": "node --max-old-space-size=450 worker.js"
+    "worker:prod": "node --max-old-space-size=450 worker.js",
+    "start": "node --max-old-space-size=450 server.js",
+    "server": "node --max-old-space-size=450 server.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1101.0",
@@ -73,24 +74,32 @@
     "bcryptjs": "^3.0.3",
     "cheerio": "^1.2.0",
     "class-variance-authority": "^0.7.1",
+    "compression": "^1.7.5",
+    "cors": "^2.8.5",
     "csv-parse": "^6.0.2",
     "date-fns": "^3.0.1",
     "dotenv": "^16.0.0",
+    "express": "^4.19.2",
+    "express-rate-limit": "^7.4.0",
     "fast-csv": "^4.3.4",
+    "firebase-admin": "^12.6.0",
     "formidable": "^3.5.1",
     "google-auth-library": "^9.14.0",
     "graphql": "^16.0.0",
     "graphql-request": "^6.1.0",
+    "helmet": "^7.1.0",
     "html-entities": "^2.0.0",
-    "jsonwebtoken": "^9.0.1",
+    "jsdom": "^24.1.0",
     "jsonwebtoken": "^9.0.1",
     "kafkajs": "^1.15.0",
     "mime": "^4.0.0",
+    "node-cron": "^3.0.3",
     "node-fetch": "^3.3.2",
     "nodemailer": "^7.0.1",
     "openai": "^4.28.0",
     "papaparse": "^5.3.0",
     "pg": "^8.11.0",
+    "redis": "^4.7.0",
     "rss-parser": "^3.12.0",
     "sharp": "^0.33.5",
     "socket.io": "^4.8.1",
@@ -99,6 +108,7 @@
     "twitter-api-v2": "^1.15.0",
     "uuid": "^9.0.0",
     "winston": "^3.9.0",
+    "ws": "^8.18.0",
     "xml2js": "^0.6.2"
   },
   "devDependencies": {
@@ -115,6 +125,7 @@
     "vitest": "^1.0.0"
   },
   "engines": {
-    "node": "18.x"
-  }
+    "node": ">=18"
+  },
+  "main": "server.js"
 }

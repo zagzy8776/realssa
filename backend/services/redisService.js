@@ -1,11 +1,16 @@
-const { createClient } = require('redis');
+let createClient = null;
+try {
+  ({ createClient } = require('redis'));
+} catch (err) {
+  console.warn('[Redis] package not available:', err.message);
+}
 
 let client = null;
 let isConnected = false;
 
 let redisUrl = process.env.REDIS_URL;
 
-if (redisUrl) {
+if (redisUrl && createClient) {
   // Strip UTF-8 BOM, double/single quotes, and leading/trailing whitespace
   redisUrl = redisUrl.replace(/^\uFEFF/, '').replace(/^["']|["']$/g, '').trim();
 
