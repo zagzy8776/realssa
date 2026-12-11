@@ -53,6 +53,7 @@ const Index = () => {
   const [feedCursor, setFeedCursor] = useState<string | null>(null);
   const [feedHasMore, setFeedHasMore] = useState(true);
   const [feedLoadingMore, setFeedLoadingMore] = useState(false);
+  const [feedLoadError, setFeedLoadError] = useState(false);
 
   useEffect(() => {
     fetchStories();
@@ -211,8 +212,14 @@ const Index = () => {
       setError(null);
 
       const initialUnique = rankFeed(initialFiltered, profileRef.current);
-      setFeedCursor(String(initialNews.length));
+      // /api/feed/foryou expects an ISO published_at cursor, not an item count.
+      // Anchor pagination to the oldest RSS article already displayed.
+      const oldestRssArticle = initialNews
+        .filter((article: any) => String(article.id || '').startsWith('rss-') && article.date)
+        .sort((a: any, b: any) => new Date(a.date).getTime() - new Date(b.date).getTime())[0];
+      setFeedCursor(oldestRssArticle ? new Date(oldestRssArticle.date).toISOString() : null);
       setFeedHasMore(initialNews.length >= initialLimit);
+      setFeedLoadError(false);
 
       // Keep the reader-specific order stable while scrolling
       // register seen IDs so cursor-based loadMore won't repeat them
@@ -294,6 +301,7 @@ const Index = () => {
   const loadMoreFeed = useCallback(async () => {
     if (feedLoadingMore || !feedHasMore) return;
     setFeedLoadingMore(true);
+    setFeedLoadError(false);
     try {
       const deviceId = localStorage.getItem('realssa_device_uuid') || '';
       const excludeList = Array.from(seenFeedIds.current).slice(-100).join(',');
@@ -313,9 +321,11 @@ const Index = () => {
       const ranked = rankFeed(incoming, getReaderProfile());
       setAllArticles(prev => [...prev, ...ranked]);
       setFeedCursor(data.nextCursor || null);
-      setFeedHasMore(!!data.nextCursor && incoming.length > 0);
-    } catch (_) {
-      setFeedHasMore(false);
+      setFeedHasMore(!!data.nextCursor);
+      if (!incoming.length && data.nextCursor) setFeedLoadError(true);
+    } catch (error) {
+      console.error('[Homepage infinite scroll] Failed to load next page:', error);
+      setFeedLoadError(true);
     } finally {
       setFeedLoadingMore(false);
     }
@@ -358,7 +368,7 @@ const Index = () => {
     if (!sentinel) return;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (!entries[0]?.isIntersecting) return;
+        if (!entries[0]?.isIntersecting || feedLoadError) return;
         if (visibleCount < discoverArticles.length) {
           setVisibleCount(prev => prev + 6);
         } else if (feedHasMore && !feedLoadingMore) {
@@ -370,7 +380,7 @@ const Index = () => {
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [loading, visibleCount, discoverArticles.length, feedHasMore, feedLoadingMore, loadMoreFeed]);
+  }, [loading, visibleCount, discoverArticles.length, feedHasMore, feedLoadingMore, feedLoadError, loadMoreFeed]);
 
 
   return (
@@ -564,7 +574,17 @@ const Index = () => {
                         role="status"
                       />
                     )}
-                    {!feedHasMore && !feedLoadingMore && allArticles.length > 0 && visibleCount >= allArticles.length && (
+                    {feedLoadError && !feedLoadingMore && (
+                      <button
+                        type="button"
+                        onClick={loadMoreFeed}
+                        className="mt-3 rounded-full border px-4 py-2 text-sm font-medium"
+                        style={{ borderColor: 'var(--nr-amber)', color: 'var(--nr-amber)' }}
+                      >
+                        Couldn't load more stories — tap to retry
+                      </button>
+                    )}
+                    {!feedHasMore && !feedLoadingMore && !feedLoadError && allArticles.length > 0 && visibleCount >= allArticles.length && (
                       <p className="text-sm text-muted" style={{ color: 'var(--nr-text-muted)' }}>
                         You've reached the end. Fresh stories coming soon!
                       </p>
