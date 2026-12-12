@@ -741,11 +741,9 @@ async function ingestAllFeeds(pool, rssParser, targetCategory = null) {
   // at index 2+. The offset is derived from the current 20-min cron slot.
   const cycleIndex = Math.floor(Date.now() / (20 * 60 * 1000));
   for (const { category, feeds, videoFeeds } of categoriesToFetch) {
-    // Vercel optimization: pull a rotating window of feeds per cycle so the DB
-    // compute meter stays lean while still covering all feeds over time.
-    // Fly.io (no VERCEL env) pulls ALL feeds every cycle.
-    const feedWindow = process.env.VERCEL ? 6 : undefined;
-    const videoWindow = process.env.VERCEL ? 2 : undefined;
+    // Pull a rotating window of feeds per cycle so the DB stays lean while covering all feeds over time.
+    const feedWindow = 20;
+    const videoWindow = 5;
 
     const feedList = feeds || [];
     let pickedFeeds;
@@ -888,10 +886,8 @@ async function ingestAllFeeds(pool, rssParser, targetCategory = null) {
       const { category, feed, contentType } = itemResult;
       if (!feed || !feed.items) continue;
 
-      // Free tier: pull more items per feed so the scroll has real depth.
-      // Fly.io pulls up to 15; Vercel pulls 10 (was 2) now that the feed
-      // window rotates, keeping the DB lean while filling the feed.
-      const sliceLimit = process.env.VERCEL ? 10 : 15;
+      // Pull more items per feed so the scroll has real depth.
+      const sliceLimit = 25;
 
       for (const item of feed.items.slice(0, sliceLimit)) {
         const externalLink = item.link || item.guid;
@@ -933,12 +929,7 @@ async function ingestAllFeeds(pool, rssParser, targetCategory = null) {
         };
         const sourceName = cleanSourceName(feed.title || 'RealSSA News');
 
-        // STRICT PUNCH BAN: Drop any article from Punch completely
-        const isPunch = sourceName.toLowerCase().includes('punch') || externalLink.toLowerCase().includes('punchng.com');
-        if (isPunch) {
-          console.log(`[Punch Ban] Dropped Punch article: "${title.slice(0, 60)}"`);
-          continue;
-        }
+        // Punch articles allowed — no source ban
 
         // The Fingerprint Logic (Deduplication)
         const storyHash = crypto.createHash('md5').update(title + sourceName).digest('hex');

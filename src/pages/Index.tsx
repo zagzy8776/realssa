@@ -166,7 +166,7 @@ const Index = () => {
       // If we have a recent cache (< 5 min), render it immediately so the
       // page feels instant, then fetch fresh data silently in the background.
       const CACHE_KEY = 'realssa_home_cache_v2';
-      const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
+      const CACHE_TTL = 30 * 1000; // 30 seconds
       let cachedStories = [];
       try {
         const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');

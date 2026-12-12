@@ -63,22 +63,32 @@ const Trending: React.FC = () => {
               : [];
       }
 
-      // /api/trending is RSS-backed and can legitimately return an empty set
-      // when a feed provider blocks the request. Never leave Trending blank:
-      // fall back to the same live article feed used by Home.
+      // /api/trending reads from article_entities in Aiven. If that table is
+      // empty (no entity extraction running), trending falls back to a diverse
+      // mix of live RSS category feeds so it never duplicates the homepage.
       if (raw.length === 0) {
-        const fallback = await fetch(apiUrl(`/api/articles?limit=100`), {
-          headers: { Accept: "application/json" },
-          cache: "no-store",
-        });
-        if (fallback.ok) {
-          const data = await fallback.json();
-          raw = Array.isArray(data)
-            ? data
-            : Array.isArray(data?.articles)
-              ? data.articles
-              : [];
+        const categoryEndpoints = [
+          '/api/news/world', '/api/news/tech', '/api/news/business',
+          '/api/news/entertainment', '/api/news/sports', '/api/news/africa'
+        ];
+        const results = await Promise.allSettled(
+          categoryEndpoints.map(p =>
+            fetch(apiUrl(p), { headers: { Accept: "application/json" }, cache: "no-store" })
+              .then(r => r.ok ? r.json() : [])
+              .catch(() => [])
+        ));
+        const fallback = results.flatMap(r => r.status === 'fulfilled' ? r.value : []);
+        const articles = Array.isArray(fallback)
+          ? fallback
+          : Array.isArray(fallback?.articles)
+            ? fallback.articles
+            : [];
+        // Shuffle so trending order differs from homepage
+        for (let i = articles.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [articles[i], articles[j]] = [articles[j], articles[i]];
         }
+        raw = articles.slice(0, 100);
       }
 
       const seen = new Set<string>();

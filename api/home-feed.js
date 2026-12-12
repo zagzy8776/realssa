@@ -120,7 +120,7 @@ const FEEDS = {
 
 const BLOCKED_HOSTS = new Set(['espn.com', 'skysports.com', 'dailymaverick.co.za', 'edition.cnn.com']);
 const cache = { articles: [], timestamp: 0, promise: null };
-const CACHE_TTL = 45 * 1000;
+const CACHE_TTL = 15 * 1000; // 15 seconds — fresh on every visit
 const MAX_ARTICLE_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const FEED_TIMEOUT = 5000;
 
