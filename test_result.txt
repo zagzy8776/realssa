@@ -1,0 +1,21 @@
+VITEST_UNCAUGHT: Unexpected non-whitespace character after JSON at position 3 (line 1 column 4)
+SyntaxError: Unexpected non-whitespace character after JSON at position 3 (line 1 column 4)
+    at JSON.parse (<anonymous>)
+    at buildResponseToResult (E:\realssa-main (1)\realssa-main\node_modules\vite\node_modules\esbuild\lib\main.js:940:53)
+    at E:\realssa-main (1)\realssa-main\node_modules\vite\node_modules\esbuild\lib\main.js:970:16
+    at responseCallbacks.<computed> (E:\realssa-main (1)\realssa-main\node_modules\vite\node_modules\esbuild\lib\main.js:622:9)
+    at handleIncomingPacket (E:\realssa-main (1)\realssa-main\node_modules\vite\node_modules\esbuild\lib\main.js:677:12)
+    at Socket.readFromStdout (E:\realssa-main (1)\realssa-main\node_modules\vite\node_modules\esbuild\lib\main.js:600:7)
+    at Socket.emit (node:events:514:28)
+    at addChunk (node:internal/streams/readable:569:12)
+    at readableAddChunkPushByteMode (node:internal/streams/readable:520:3)
+    at Readable.push (node:internal/streams/readable:400:5)
+VITEST_UNCAUGHT: callback is not a function
+TypeError: callback is not a function
+    at handleIncomingPacket (E:\realssa-main (1)\realssa-main\node_modules\vite\node_modules\esbuild\lib\main.js:677:12)
+    at Socket.readFromStdout (E:\realssa-main (1)\realssa-main\node_modules\vite\node_modules\esbuild\lib\main.js:600:7)
+    at Socket.emit (node:events:514:28)
+    at addChunk (node:internal/streams/readable:569:12)
+    at readableAddChunkPushByteMode (node:internal/streams/readable:520:3)
+    at Readable.push (node:internal/streams/readable:400:5)
+    at Pipe.onStreamRead (node:internal/stream_base_commons:194:23)
