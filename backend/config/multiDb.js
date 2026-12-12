@@ -22,6 +22,7 @@ const DB_CONFIGS = [
 ];
 
 const AI_URL = process.env.DATABASE_URL_AI || '';
+const USERS_URL = process.env.USERS_DATABASE_URL || '';
 const AI_DB_CONFIG = {
   id: 5,
   name: 'AI & Models Brain',
@@ -83,6 +84,27 @@ function getPoolForCategory(_category) {
   return primaryPool;
 }
 
+// Single pool owner for the whole process. Reachable modules (brainStore,
+// rateCard, trending/notifications routes, authService, walletService,
+// liveScraper, server.js) must use these accessors instead of constructing
+// their own `new Pool()` against the same database — on Vercel the entrypoint
+// deduplicates pg pools by URL, but the persistent host (node server.js) did
+// not, so every module-level pool cost real Neon connections.
+function getPrimaryPool() {
+  return primaryPool?.pool || null;
+}
+
+let usersPoolInstance = null;
+function getUsersPool() {
+  if (!USERS_URL || USERS_URL === PRIMARY_URL) {
+    return primaryPool?.pool || null;
+  }
+  if (!usersPoolInstance) {
+    usersPoolInstance = createPool(USERS_URL, 'Users', { max: 5 });
+  }
+  return usersPoolInstance;
+}
+
 function getAiPool() {
   return aiPoolInstance;
 }
@@ -107,6 +129,8 @@ module.exports = {
   getNextReadPool,
   getPoolForCategory,
   getAiPool,
+  getPrimaryPool,
+  getUsersPool,
   queryMultiDb,
   queryAllDbs,
   getAllPools

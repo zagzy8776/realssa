@@ -227,7 +227,10 @@ function subscribe(cb) {
   return () => listeners.delete(cb);
 }
 
+let cryptoLiveStarted = false;
 function start() {
+  if (cryptoLiveStarted) return;
+  cryptoLiveStarted = true;
   seedFromRest().then((ok) => { if (ok) connectWS(); });
   fetchFearGreed();
   restTimer = setInterval(() => { seedFromRest().catch(() => {}); }, REST_POLL_MS);
@@ -238,6 +241,7 @@ function start() {
 }
 
 function stop() {
+  cryptoLiveStarted = false;
   if (restTimer) clearInterval(restTimer);
   if (fngTimer) clearInterval(fngTimer);
   if (ws) { try { ws.close(); } catch (e) {} }

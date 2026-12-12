@@ -8,13 +8,12 @@
  */
 
 const crypto = require('crypto');
-const { Pool } = require('pg');
+const { getUsersPool } = require('../config/multiDb');
 const { getVerificationEmailHtml } = require('./emailTemplates');
 
-const usersDbUrl = process.env.USERS_DATABASE_URL || process.env.DATABASE_URL;
-const pool = usersDbUrl 
-  ? new Pool({ connectionString: usersDbUrl, ssl: { rejectUnauthorized: false } }) 
-  : null;
+// Shared users pool (config/multiDb): reuses the primary pool when
+// USERS_DATABASE_URL is unset or identical to DATABASE_URL.
+const pool = getUsersPool();
 
 const JWT_SECRET = process.env.JWT_SECRET || process.env.SUPABASE_JWT_SECRET || 'realssa_sec_key_998877665544332211';
 

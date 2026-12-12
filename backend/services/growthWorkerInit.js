@@ -1,13 +1,16 @@
-const { Pool } = require('pg');
-const { initGrowthServices } = require('./growthWorker');
+const { getPrimaryPool } = require('../config/multiDb');
 
-// Initialize growth services on startup
-async function initGrowthServices() {
+// Create/verify growth tables on the shared primary pool.
+// (Renamed from initGrowthServices: this module previously imported a
+// same-named binding from ./growthWorker, which was a SyntaxError — duplicate
+// declaration — so server.js growth init never actually ran.)
+async function initializeGrowthTables() {
   console.log('🚀 Initializing Growth Services...');
-  const pool = new Pool({
-    connectionString: process.env.DATABASE_URL,
-    ssl: { rejectUnauthorized: false }
-  });
+  const pool = getPrimaryPool();
+  if (!pool) {
+    console.warn('[GrowthInit] No database pool configured — skipping growth table init.');
+    return false;
+  }
 
   try {
     // Prepare database tables
@@ -96,9 +99,7 @@ async function initGrowthServices() {
   } catch (err) {
     console.error('❌ Failed to initialize Growth Services:', err.message);
     return false;
-  } finally {
-    await pool.end();
   }
 }
 
-module.exports = { initGrowthServices };
+module.exports = { initializeGrowthTables };

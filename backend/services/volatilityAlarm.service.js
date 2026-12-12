@@ -73,6 +73,18 @@ function formatPrice(p) {
 
 function buildCopy(symbol, price, pct, severity, fearGreed) {
   const up = pct >= 0;
+  const arrow = up ? '\u{1F4C8}' : '\u{1F4C9}';
+  const emoji = severity === 'panic' ? '\u{1F6A8}' : severity === 'alert' ? '\u26A0\uFE0F' : '\u{1F441}';
+  const dir = up ? 'surges' : 'drops';
+  const priceStr = formatPrice(price);
+  const fng = fearGreed && fearGreed.value != null
+    ? ` \u00b7 Fear & Greed: ${fearGreed.value} (${fearGreed.classification || 'n/a'})`
+    : '';
+  const title = `${emoji} ${symbol} ${dir} ${Math.abs(pct).toFixed(2)}% to $${priceStr}`;
+  const body = `${arrow} ${symbol} is moving fast. See the live chart + correlated news before it settles.${fng}`;
+  return { title: title.slice(0, 90), body: body.slice(0, 140) };
+}
+
 /**
  * Core check — called on every cryptoLive tick (throttled to 1x/sec).
  */
@@ -167,13 +179,28 @@ async function checkSocialPanic(snapshot) {
       LOG.warn(`social panic push failed: ${err.message}`);
     }
   }
+
+  try {
+    await pgRun(
+      `INSERT INTO volatility_alarms (trigger_source, symbol, social_velocity, severity, push_sent, affiliate_url)
+       VALUES ('social_panic', $1, $2, 'panic', $3, $4)`,
+      [top.keyword, top.velocity ?? null, true, `${AFFILIATE_URL}?q=${top.keyword}&sev=panic`]
+    );
+  } catch (e) {
+    LOG.warn(`volatility_alarms social write skipped: ${e.message}`);
+  }
+}
+
 // ── Wiring to existing engines ────────────────────────────────────────────
 let lastTickCheck = 0;
+let volatilityAlarmStarted = false;
 function start() {
   if (!ENABLED) {
     LOG.info('Volatility alarm DISABLED (VOLATILITY_ALARM=0)');
     return;
   }
+  if (volatilityAlarmStarted) return;
+  volatilityAlarmStarted = true;
   try {
     const cryptoLive = require('./cryptoLive.service');
     cryptoLive.subscribe((snap) => {
@@ -209,25 +236,3 @@ function stop() {
 }
 
 module.exports = { start, stop, checkTick, checkSocialPanic, classifyTicker };
-
-  try {
-    await pgRun(
-      `INSERT INTO volatility_alarms (trigger_source, symbol, social_velocity, severity, push_sent, affiliate_url)
-       VALUES ('social_panic', $1, $2, 'panic', $3, $4)`,
-      [top.keyword, top.velocity ?? null, true, `${AFFILIATE_URL}?q=${top.keyword}&sev=panic`]
-    );
-  } catch (e) {
-    LOG.warn(`volatility_alarms social write skipped: ${e.message}`);
-  }
-}
-  const arrow = up ? '\u{1F4C8}' : '\u{1F4C9}';
-  const emoji = severity === 'panic' ? '\u{1F6A8}' : severity === 'alert' ? '\u26A0\uFE0F' : '\u{1F441}';
-  const dir = up ? 'surges' : 'drops';
-  const priceStr = formatPrice(price);
-  const fng = fearGreed && fearGreed.value != null
-    ? ` \u00b7 Fear & Greed: ${fearGreed.value} (${fearGreed.classification || 'n/a'})`
-    : '';
-  const title = `${emoji} ${symbol} ${dir} ${Math.abs(pct).toFixed(2)}% to $${priceStr}`;
-  const body = `${arrow} ${symbol} is moving fast. See the live chart + correlated news before it settles.${fng}`;
-  return { title: title.slice(0, 90), body: body.slice(0, 140) };
-}

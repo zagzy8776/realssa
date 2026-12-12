@@ -1,14 +1,11 @@
 const express = require('express');
 const router = express.Router();
-const { Pool } = require('pg');
+const { getUsersPool } = require('../config/multiDb');
 const notificationService = require('../services/notificationService');
 
-// Users PostgreSQL connection
-const usersDbUrl = process.env.USERS_DATABASE_URL || process.env.DATABASE_URL;
-const pool = new Pool({
-  connectionString: usersDbUrl,
-  ssl: usersDbUrl ? { rejectUnauthorized: false } : undefined
-});
+// Shared users pool (config/multiDb is the single pool owner); reuses the
+// primary pool when USERS_DATABASE_URL is unset/identical to DATABASE_URL.
+const pool = getUsersPool();
 
 router.get('/', async (req, res) => {
   // The web client uses this as a lightweight notification bootstrap call.

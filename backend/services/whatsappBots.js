@@ -264,7 +264,12 @@ async function runTrendingVideosBot() {
 }
 
 // ─── Initialize WhatsApp client + start bots ─────────────────────────────────
+let waBotsInitialized = false;
 function initWhatsAppBots(pool) {
+  // A second call previously created a second Puppeteer client (same session
+  // dir) and stacked duplicate setInterval bots — login races on one session.
+  if (waBotsInitialized) return;
+  waBotsInitialized = true;
   if (!Client) {
     console.log('[WA Bots] whatsapp-web.js not available — skipping');
     return;
@@ -337,7 +342,7 @@ function initWhatsAppBots(pool) {
     setInterval(() => runSportsNotifierBot(pool), 5 * 60 * 1000);
 
     runTrendingVideosBot();
-    setInterval(() => runTrendingVideosBot, 2 * 60 * 60 * 1000);
+    setInterval(() => runTrendingVideosBot(), 2 * 60 * 60 * 1000);
 
     console.log('📲 [WA Bots] All 3 bots running');
   });

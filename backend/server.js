@@ -28,7 +28,7 @@ const { runMigrations } = require('./worker');
 const { runCrawler } = require('./services/crawlerService');
 const { generateRateCardSvg } = require('./services/rateCard');
 const { getUserBalance, getUserHistory, recordLedgerTransaction, recordShareDwellTime } = require('./services/walletService');
-const { queryMultiDb, queryAllDbs, getPoolForCategory, getAllPools, pools: contentPools } = require('./config/multiDb');
+const { queryMultiDb, queryAllDbs, getPoolForCategory, getAllPools, getPrimaryPool, getUsersPool, pools: contentPools } = require('./config/multiDb');
 const { parseBeaconPayload, bufferTelemetry, initTelemetryFlusher } = require('./services/telemetryService');
 const redisService = require('./services/redisService');
 
@@ -75,16 +75,12 @@ if (!process.env.JWT_SECRET) {
   process.env.JWT_SECRET = 'realssa-jwt-secret-2026';
 }
 
-// Neon PostgreSQL connection (Articles/Main)
-const pool = process.env.DATABASE_URL
-  ? new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } })
-  : null;
-
-// Users PostgreSQL connection (falls back to DATABASE_URL if USERS_DATABASE_URL not provided)
-const usersDbUrl = process.env.USERS_DATABASE_URL || process.env.DATABASE_URL;
-const usersPool = usersDbUrl
-  ? new Pool({ connectionString: usersDbUrl, ssl: { rejectUnauthorized: false } })
-  : null;
+// PostgreSQL connections — config/multiDb is the single pool owner for the
+// whole process (it already creates the primary pool from DATABASE_URL).
+// Reuse it instead of constructing additional Pool()s to the same database;
+// on the persistent host each extra Pool held its own Neon connections.
+const pool = getPrimaryPool();
+const usersPool = getUsersPool();
 
 // Test database connection
 if (process.env.DATABASE_URL) {
@@ -108,8 +104,8 @@ if (process.env.DATABASE_URL) {
 
         // Initialize Growth Services (create growth tables)
         try {
-          const { initGrowthServices } = require('./services/growthWorkerInit');
-          await initGrowthServices();
+          const { initializeGrowthTables } = require('./services/growthWorkerInit');
+          await initializeGrowthTables();
           console.log('✅ Growth Services initialized.');
         } catch (err) {
           console.error('❌ Failed to initialize Growth Services:', err.message);
@@ -242,7 +238,6 @@ if (process.env.DATABASE_URL) {
         initTrendingSynthesizer(pool);
         initHotTakesEngine(pool);
         initTelemetryFlusher(pool);
-        initWhatsAppBots(pool);
         initWhatsAppBots(pool);
 
         // SEO growth bots: area expansion, autocomplete seeding, IndexNow

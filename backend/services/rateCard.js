@@ -1,9 +1,8 @@
-const { Pool } = require('pg');
+const { getPrimaryPool } = require('../config/multiDb');
 
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  ssl: process.env.DATABASE_URL ? { rejectUnauthorized: false } : undefined
-});
+// Shared primary pool (config/multiDb is the single pool owner); the SVG
+// generator falls back to static rates when the pool is null/unavailable.
+const pool = getPrimaryPool();
 
 /**
  * Dynamically compiles a beautiful, high-res SVG rate card representing current parallel exchange rates
@@ -19,6 +18,7 @@ async function generateRateCardSvg() {
   let updateTime = new Date().toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' });
 
   try {
+    if (!pool) throw new Error('Database pool unavailable');
     // 1. Fetch Parallel Exchange Rates
     const ratesRes = await pool.query(
       `SELECT currency, street_buy, street_sell, updated_at 

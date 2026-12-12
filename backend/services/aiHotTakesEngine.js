@@ -191,7 +191,10 @@ async function runHotTakesCycle(pool) {
  * Initialize the hot takes engine scheduler.
  * Runs every 30 minutes.
  */
+let hotTakesInitialized = false;
 function initHotTakesEngine(pool) {
+  if (hotTakesInitialized) return;
+  hotTakesInitialized = true;
   if (!ENABLED) {
     LOG.info('Hot Takes Engine DISABLED (HOT_TAKES_ENABLED=0)');
     return;

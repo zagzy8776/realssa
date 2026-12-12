@@ -98,7 +98,10 @@ async function fetchRates() {
   }
 }
 
+let ratesBotInitialized = false;
 function initRatesBot(sharedPool) {
+  if (ratesBotInitialized) return;
+  ratesBotInitialized = true;
   pool = sharedPool;
   console.log('[RatesBot] Initialized — polling every 6 hours.');
   ensureTable().then(() => {

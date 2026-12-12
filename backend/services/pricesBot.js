@@ -178,7 +178,10 @@ async function runPricesCheck() {
   }
 }
 
+let pricesBotInitialized = false;
 function initPricesBot(sharedPool) {
+  if (pricesBotInitialized) return;
+  pricesBotInitialized = true;
   pool = sharedPool;
   console.log('[PricesBot] Initialized — checking weekly for new NBS reports.');
   ensureTable().then(() => {

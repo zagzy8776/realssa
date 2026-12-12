@@ -4,15 +4,15 @@
  * Micro-compressed storage footprint ensures zero bloat and zero extra cost.
  */
 
-const { Pool } = require('pg');
-const dbUrl = process.env.DATABASE_URL || 'postgresql://neondb_owner:npg_iljcrTy74CPR@ep-snowy-field-azwdymwg-pooler.c-3.ap-southeast-1.aws.neon.tech/neondb?sslmode=require';
-const pool = new Pool({
-  connectionString: dbUrl,
-  ssl: { rejectUnauthorized: false }
-});
+const { getPrimaryPool } = require('../config/multiDb');
+// Shared primary pool (config/multiDb is the single pool owner). The previous
+// hard-coded Neon fallback credential was removed — credentials must come
+// from the environment only. Functions below fail soft when pool is null.
+const pool = getPrimaryPool();
 
 // Migration: Ensure dedicated human_learning_brain table exists
 async function initBrainStore() {
+  if (!pool) return;
   try {
     await pool.query(`
       CREATE TABLE IF NOT EXISTS human_learning_brain (
@@ -46,6 +46,7 @@ async function saveHumanInsight({ category = 'phrasing', phrase, context = '', h
   const cleanContext = (context || '').slice(0, 300);
   const cleanNuance = (humanNuance || '').slice(0, 300);
 
+  if (!pool) return null;
   try {
     const res = await pool.query(
       `INSERT INTO human_learning_brain (category, phrase, context, human_nuance, source_type, updated_at)
@@ -70,6 +71,7 @@ async function saveHumanInsight({ category = 'phrasing', phrase, context = '', h
  * Fetch top human learning context for AI system prompt
  */
 async function getHumanContextForPrompt(limit = 15) {
+  if (!pool) return '';
   try {
     const res = await pool.query(
       `SELECT category, phrase, context, human_nuance 
@@ -89,6 +91,7 @@ async function getHumanContextForPrompt(limit = 15) {
  * Get stats of human brain store
  */
 async function getBrainStats() {
+  if (!pool) return { total_insights: 0, total_occurrences: 0 };
   try {
     const res = await pool.query(`SELECT COUNT(*) as total_insights, SUM(frequency_count) as total_occurrences FROM human_learning_brain`);
     return res.rows[0];

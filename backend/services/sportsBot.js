@@ -375,7 +375,12 @@ async function fetchAndCacheStandings(pool) {
 /**
  * Initializes the bot
  */
+let sportsBotInitialized = false;
 function initSportsBot(pool, notificationService) {
+  // server.js boots this from two persistent-host blocks; guard so polling
+  // loops and the 12h standings interval are only registered once.
+  if (sportsBotInitialized) return;
+  sportsBotInitialized = true;
   console.log('[sportsBot] Initializing Sports Livescore Bot...');
 
   // Initial match polling run

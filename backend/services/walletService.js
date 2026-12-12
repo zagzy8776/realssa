@@ -4,10 +4,15 @@
  * AI velocity check, and proxy rejection.
  */
 
-const { pool } = require('./ingestion');
+const { getPrimaryPool } = require('../config/multiDb');
+// NOTE: ingestion.js exports no pool — the previous `{ pool }` destructure was
+// always undefined, so every wallet query silently failed (balances read as 0
+// and ledger writes were dropped). Use the shared primary pool instead.
+const pool = getPrimaryPool();
 
 // Migration: Ensure points_ledger and security tables exist
 async function initWalletSystem() {
+  if (!pool) return;
   try {
     await pool.query(`
       CREATE TABLE IF NOT EXISTS points_ledger (
@@ -51,7 +56,7 @@ initWalletSystem();
  * Record a point transaction in the immutable ledger with deduplication reference key
  */
 async function recordLedgerTransaction(userId, delta, reason, referenceId) {
-  if (!userId || delta === 0 || !referenceId) return null;
+  if (!pool || !userId || delta === 0 || !referenceId) return null;
   
   // Check if account is quarantined
   try {
@@ -81,7 +86,7 @@ async function recordLedgerTransaction(userId, delta, reason, referenceId) {
  * Get user points balance via SUM(delta) over the immutable ledger
  */
 async function getUserBalance(userId) {
-  if (!userId) return { total_points: 0, ledger_count: 0 };
+  if (!pool || !userId) return { total_points: 0, ledger_count: 0 };
   try {
     const res = await pool.query(
       `SELECT COALESCE(SUM(delta), 0) AS total_points, COUNT(*) AS ledger_count
@@ -101,7 +106,7 @@ async function getUserBalance(userId) {
  * Get user points transaction history
  */
 async function getUserHistory(userId, limit = 20, offset = 0) {
-  if (!userId) return [];
+  if (!pool || !userId) return [];
   try {
     const res = await pool.query(
       `SELECT id, delta, reason, reference_id, created_at
@@ -122,7 +127,7 @@ async function getUserHistory(userId, limit = 20, offset = 0) {
  * Requires 5 articles read OR 2 distinct days before crediting referrer
  */
 async function trackReferralRead(referrerId, refereeDeviceId) {
-  if (!referrerId || !refereeDeviceId) return null;
+  if (!pool || !referrerId || !refereeDeviceId) return null;
   try {
     const res = await pool.query(
       `INSERT INTO referral_conversions (referrer_user_id, referee_device_id, articles_read_count)

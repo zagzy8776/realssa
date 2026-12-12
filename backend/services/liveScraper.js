@@ -8,7 +8,7 @@
 const cron    = require('node-cron');
 const cheerio = require('cheerio');
 const crypto  = require('crypto');
-const { Pool } = require('pg');
+const { getPrimaryPool } = require('../config/multiDb');
 const axios   = require('axios');
 
 const DATABASE_URL      = process.env.DATABASE_URL;
@@ -23,13 +23,10 @@ const HEADERS = {
   'Cache-Control': 'no-cache',
 };
 
-const pool = new Pool({
-  connectionString: DATABASE_URL,
-  ssl: DATABASE_URL ? { rejectUnauthorized: false } : undefined,
-  max: 5,
-});
+// Shared primary pool (config/multiDb is the single pool owner).
+const pool = getPrimaryPool();
 
-pool.query('SELECT NOW()').then(r => {
+if (pool) pool.query('SELECT NOW()').then(r => {
   console.log('✅ Scraper DB connected:', r.rows[0].now);
 }).catch(e => {
   console.error('❌ Scraper DB connection failed:', e.message);

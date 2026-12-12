@@ -1,11 +1,9 @@
 const express = require('express');
 const router = express.Router();
-const { Pool } = require('pg');
+const { getPrimaryPool } = require('../config/multiDb');
 
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  ssl: process.env.DATABASE_URL ? { rejectUnauthorized: false } : undefined
-});
+// Shared primary pool (config/multiDb is the single pool owner).
+const pool = getPrimaryPool();
 
 // GET /api/trending
 // Retrieves the top trending entities mentioned in articles over the past 48 hours.

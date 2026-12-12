@@ -369,21 +369,16 @@ function startGrowthSchedule(sharedPool) {
   });
 }
 
+let rssBotInitialized = false;
 function initRssBot(sharedPool) {
+  // server.js has two persistent-host boot blocks that both call initRssBot;
+  // the second call must be a no-op or ingestion/Buffer run twice per cycle.
+  if (rssBotInitialized) return;
+  rssBotInitialized = true;
   startGrowthSchedule(sharedPool);
   pool = sharedPool;
   console.log('🤖 RSS Aggregation Bot initialized. Running on Fly.io...');
   require('./discussionBot').initDiscussionBot().catch(error => console.warn('[Community Bot] Startup failed:', error.code || error.name));
-
-  // Trigger initial Buffer post cycle on startup after 10s delay
-  setTimeout(async () => {
-    try {
-      console.log('[Buffer Startup] Initializing automatic Buffer post cycle...');
-      await runBufferCron();
-    } catch (err) {
-      console.error('[Buffer Startup] Error:', err.message);
-    }
-  }, 10000);
 
   // Run every 15 minutes continuously
   cron.schedule('*/15 * * * *', async () => {
@@ -401,10 +396,10 @@ function initRssBot(sharedPool) {
     }
   });
 
-  // Check Buffer queue every 15 minutes — 2 posts per cycle = sustainable for Buffer API 15m rate limit
-  cron.schedule('*/15 * * * *', async () => {
-    await runBufferCron();
-  });
+  // NOTE: Buffer top-up runs once per cycle at the end of the ingestion
+  // schedule above (session advisory lock 888777 inside runBufferCron also
+  // prevents concurrent runs). The former standalone Buffer-only */15 cron
+  // was removed — it doubled Buffer API calls without adding queue value.
 
   // Run garbage collector every 1 hour (Minute 0)
   cron.schedule('0 * * * *', async () => {

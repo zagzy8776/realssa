@@ -148,7 +148,10 @@ function startDecay() {
 /**
  * Start the live viewer service.
  */
+let liveViewerStarted = false;
 function start() {
+  if (liveViewerStarted) return;
+  liveViewerStarted = true;
   startDecay();
   LOG.info('Live Viewer Service started — synthetic social proof active.');
 }
