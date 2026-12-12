@@ -30,12 +30,26 @@ const AI_DB_CONFIG = {
   categories: ['ai-models', 'embeddings', 'entities', 'memory']
 };
 
+// SSL is required by Neon/Aiven in production, but a plain local/staging
+// Postgres (no SSL support) rejects the handshake outright — verified by the
+// Docker staging test ("The server does not support SSL connections"). Skip
+// SSL only for explicit sslmode=disable or loopback hosts; every remote host
+// keeps the previous behavior.
+function sslFor(connectionString) {
+  if (/[?&]sslmode=disable\b/i.test(connectionString)) return undefined;
+  try {
+    const host = (new URL(connectionString).hostname || '').toLowerCase();
+    if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return undefined;
+  } catch { /* unparsable URL: fall through to SSL-on */ }
+  return { rejectUnauthorized: false };
+}
+
 function createPool(connectionString, name, options = {}) {
   if (!connectionString) return null;
 
   const pool = new Pool({
     connectionString,
-    ssl: { rejectUnauthorized: false },
+    ssl: sslFor(connectionString),
     // These are request/worker pools, not long-lived application servers.
     // Keep the ceiling conservative so a burst cannot create a large number
     // of Neon connections.
@@ -109,6 +123,19 @@ function getAiPool() {
   return aiPoolInstance;
 }
 
+// End every pool owned by this module exactly once. The users pool is only
+// distinct when USERS_DATABASE_URL differs from DATABASE_URL; otherwise it
+// aliases the primary pool and must not be ended twice. Safe to call when no
+// database is configured (all accessors return null).
+async function closeAllPools() {
+  const toClose = new Set();
+  if (primaryPool?.pool) toClose.add(primaryPool.pool);
+  if (aiPoolInstance && aiPoolInstance !== primaryPool?.pool) toClose.add(aiPoolInstance);
+  if (usersPoolInstance && !toClose.has(usersPoolInstance)) toClose.add(usersPoolInstance);
+  await Promise.all([...toClose].map(pool => pool.end().catch(err =>
+    console.warn(`[MultiDb] Pool close failed: ${err.message}`))));
+}
+
 async function queryMultiDb(text, params) {
   if (!primaryPool?.pool) throw new Error('Primary news database is not configured');
   return primaryPool.pool.query(text, params);
@@ -126,6 +153,7 @@ function getAllPools() {
 module.exports = {
   pools: contentPools,
   aiPool: aiPoolInstance,
+  closeAllPools,
   getNextReadPool,
   getPoolForCategory,
   getAiPool,

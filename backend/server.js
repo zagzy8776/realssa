@@ -28,7 +28,7 @@ const { runMigrations } = require('./worker');
 const { runCrawler } = require('./services/crawlerService');
 const { generateRateCardSvg } = require('./services/rateCard');
 const { getUserBalance, getUserHistory, recordLedgerTransaction, recordShareDwellTime } = require('./services/walletService');
-const { queryMultiDb, queryAllDbs, getPoolForCategory, getAllPools, getPrimaryPool, getUsersPool, pools: contentPools } = require('./config/multiDb');
+const { queryMultiDb, queryAllDbs, getPoolForCategory, getAllPools, getPrimaryPool, getUsersPool, closeAllPools, pools: contentPools } = require('./config/multiDb');
 const { parseBeaconPayload, bufferTelemetry, initTelemetryFlusher } = require('./services/telemetryService');
 const redisService = require('./services/redisService');
 
@@ -7646,10 +7646,37 @@ if (!process.env.VERCEL) {
   }
 
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running on port ${PORT}`);
     console.log(`Try POST /api/auth/login with username: admin, password: admin123`);
   });
+
+  // Graceful shutdown: stop accepting requests, then close every multiDb
+  // pool exactly once (primary/users/AI aliases are deduplicated there).
+  // SIGINT/SIGTERM may race (e.g. Ctrl+C then container stop) — guard so the
+  // pools are never ended twice, and force-exit if shutdown hangs.
+  let shuttingDown = false;
+  const gracefulShutdown = async (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[Shutdown] ${signal} received — closing HTTP server and database pools...`);
+    const forceTimer = setTimeout(() => {
+      console.error('[Shutdown] Timed out waiting for pools to close — forcing exit.');
+      process.exit(1);
+    }, 10000);
+    forceTimer.unref?.();
+    try {
+      await new Promise((resolve) => server.close(resolve));
+      await closeAllPools();
+      console.log('[Shutdown] HTTP server and database pools closed.');
+      process.exit(0);
+    } catch (err) {
+      console.error('[Shutdown] Error during graceful shutdown:', err.message);
+      process.exit(1);
+    }
+  };
+  process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+  process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 }
 
 // --- Location-aware news feed ------------------------------------------------

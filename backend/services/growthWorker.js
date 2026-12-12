@@ -222,15 +222,23 @@ async function publishDistributionDrafts(pool) {
   const db = await pool.connect();
   try {
     // Get latest distribution drafts
+    // NOTE: was `const { rows } = ... [JSON.stringify(rows)]` — self-reference
+    // TDZ ReferenceError, so this endpoint always 500'd. Build the draft list
+    // first, then expand it with jsonb_to_recordset.
+    const draftsRes = await db.query(
+      `SELECT id, article_id, draft, updated_at FROM growth_stories
+       WHERE draft IS NOT NULL
+       AND updated_at > NOW() - INTERVAL '1 hour'
+       ORDER BY (draft->>'priority')::numeric DESC NULLS LAST
+       LIMIT 30`
+    );
+    const draftItems = draftsRes.rows.map(r => ({
+      ...(r.draft || {}),
+      id: r.id, article_id: r.article_id
+    }));
     const { rows } = await db.query(
-      `SELECT d.* FROM growth_stories gs
-       JOIN rss_articles a ON gs.article_id = a.id
-       JOIN jsonb_to_recordset($1::jsonb) AS d(id,article_id,title,text,image,url,priority,sourceCount) ON true
-       WHERE gs.draft IS NOT NULL
-       AND gs.updated_at > NOW() - INTERVAL '1 hour'
-       ORDER BY d.priority DESC
-       LIMIT 30`,
-      [JSON.stringify(rows)]
+      `SELECT d.* FROM jsonb_to_recordset($1::jsonb) AS d(id,article_id,title,text,image,url,priority,sourceCount)`,
+      [JSON.stringify(draftItems)]
     );
 
     const results = [];
