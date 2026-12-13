@@ -24,34 +24,36 @@ function buildServerList(tmdbId: number, mediaType: 'movie' | 'tv', season: numb
         : `https://vidsrc.to/embed/movie/${tmdbId}`
     },
     {
-      name: 'Server 3 · 2Embed',
-      url: isTV
-        ? `https://www.2embed.skin/embedtv/${tmdbId}&s=${season}&e=${episode}`
-        : `https://www.2embed.skin/embed/${tmdbId}`
-    },
-    {
-      name: 'Server 4 · VidLink',
+      name: 'Server 3 · VidLink',
       url: isTV
         ? `https://vidlink.pro/tv/${tmdbId}/${season}/${episode}`
         : `https://vidlink.pro/movie/${tmdbId}`
     },
     {
-      name: 'Server 5 · VidSrc.me',
+      name: 'Server 4 · VidSrc.me',
       url: isTV
         ? `https://vidsrc.me/embed/tv/${tmdbId}/${season}/${episode}`
         : `https://vidsrc.me/embed/movie/${tmdbId}`
     },
     {
-      name: 'Server 6 · VidSrc.su',
+      name: 'Server 5 · VidSrc.su',
       url: isTV
         ? `https://vidsrc.su/embed/tv/${tmdbId}/${season}/${episode}`
         : `https://vidsrc.su/embed/movie/${tmdbId}`
     },
     {
-      name: 'Server 7 · VidSrc.pm',
+      name: 'Server 6 · VidSrc.pm',
       url: isTV
         ? `https://vidsrc.pm/embed/tv/${tmdbId}/${season}/${episode}`
         : `https://vidsrc.pm/embed/movie/${tmdbId}`
+    },
+    // User-verified last resorts (2026-12-13): 2Embed loads blank and
+    // embed.su breaks — keep them only after every working server.
+    {
+      name: 'Server 7 · 2Embed',
+      url: isTV
+        ? `https://www.2embed.skin/embedtv/${tmdbId}&s=${season}&e=${episode}`
+        : `https://www.2embed.skin/embed/${tmdbId}`
     },
     {
       name: 'Server 8 · Embed.su',

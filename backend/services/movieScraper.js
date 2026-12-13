@@ -20,32 +20,32 @@ function resolveMovieEmbeds(tmdbId) {
       is_embed: true
     },
     {
-      source_name: 'Server 3 · 2Embed',
-      url: `https://www.2embed.skin/embed/${tmdbId}`,
-      quality: '720p',
-      is_embed: true
-    },
-    {
-      source_name: 'Server 4 · VidLink',
+      source_name: 'Server 3 · VidLink',
       url: `https://vidlink.pro/movie/${tmdbId}`,
       quality: '1080p',
       is_embed: true
     },
     {
-      source_name: 'Server 5 · VidSrc.me',
+      source_name: 'Server 4 · VidSrc.me',
       url: `https://vidsrc.me/embed/movie/${tmdbId}`,
       quality: '1080p',
       is_embed: true
     },
     {
-      source_name: 'Server 6 · VidSrc.su',
+      source_name: 'Server 5 · VidSrc.su',
       url: `https://vidsrc.su/embed/movie/${tmdbId}`,
       quality: '720p',
       is_embed: true
     },
     {
-      source_name: 'Server 7 · VidSrc.pm',
+      source_name: 'Server 6 · VidSrc.pm',
       url: `https://vidsrc.pm/embed/movie/${tmdbId}`,
+      quality: '720p',
+      is_embed: true
+    },
+    {
+      source_name: 'Server 7 · 2Embed',
+      url: `https://www.2embed.skin/embed/${tmdbId}`,
       quality: '720p',
       is_embed: true
     },
@@ -77,32 +77,32 @@ function resolveEpisodeEmbeds(tmdbId, season, episode) {
       is_embed: true
     },
     {
-      source_name: 'Server 3 · 2Embed',
-      url: `https://www.2embed.skin/embedtv/${tmdbId}&s=${season}&e=${episode}`,
-      quality: '720p',
-      is_embed: true
-    },
-    {
-      source_name: 'Server 4 · VidLink',
+      source_name: 'Server 3 · VidLink',
       url: `https://vidlink.pro/tv/${tmdbId}/${season}/${episode}`,
       quality: '1080p',
       is_embed: true
     },
     {
-      source_name: 'Server 5 · VidSrc.me',
+      source_name: 'Server 4 · VidSrc.me',
       url: `https://vidsrc.me/embed/tv/${tmdbId}/${season}/${episode}`,
       quality: '1080p',
       is_embed: true
     },
     {
-      source_name: 'Server 6 · VidSrc.su',
+      source_name: 'Server 5 · VidSrc.su',
       url: `https://vidsrc.su/embed/tv/${tmdbId}/${season}/${episode}`,
       quality: '720p',
       is_embed: true
     },
     {
-      source_name: 'Server 7 · VidSrc.pm',
+      source_name: 'Server 6 · VidSrc.pm',
       url: `https://vidsrc.pm/embed/tv/${tmdbId}/${season}/${episode}`,
+      quality: '720p',
+      is_embed: true
+    },
+    {
+      source_name: 'Server 7 · 2Embed',
+      url: `https://www.2embed.skin/embedtv/${tmdbId}&s=${season}&e=${episode}`,
       quality: '720p',
       is_embed: true
     },

@@ -27,6 +27,22 @@ async function getMovieStreams(tmdbId) {
   if (cached) return cached;
 
   const sources = [
+    // Working-first order (user-verified 2026-12-13): MultiEmbed + VidSrc.to
+    // play; embed.su breaks and 2Embed loads blank — both demoted to last.
+    {
+      source_name: 'Server 1 · MultiEmbed',
+      url: `https://multiembed.mov/?video_id=${tmdbId}&tmdb=1`,
+      quality: '1080p',
+      is_embed: true,
+      type: 'iframe'
+    },
+    {
+      source_name: 'Server 2 · VidSrc.to',
+      url: `https://vidsrc.to/embed/movie/${tmdbId}`,
+      quality: '1080p',
+      is_embed: true,
+      type: 'iframe'
+    },
     {
       source_name: 'VidSrc.cc (Primary Server)',
       url: `https://vidsrc.cc/v2/embed/movie/${tmdbId}`,
@@ -37,13 +53,6 @@ async function getMovieStreams(tmdbId) {
     {
       source_name: 'VidSrc.vip (High Speed)',
       url: `https://vidsrc.vip/embed/movie/${tmdbId}`,
-      quality: '1080p',
-      is_embed: true,
-      type: 'iframe'
-    },
-    {
-      source_name: 'Embed.su (Multi-Host)',
-      url: `https://embed.su/embed/movie/${tmdbId}`,
       quality: '1080p',
       is_embed: true,
       type: 'iframe'
@@ -65,13 +74,13 @@ async function getMovieStreams(tmdbId) {
     {
       source_name: '2Embed (Classic HD)',
       url: `https://www.2embed.cc/embed/${tmdbId}`,
-      quality: '1080p',
+      quality: '720p',
       is_embed: true,
       type: 'iframe'
     },
     {
-      source_name: 'SuperEmbed (Ad-Light)',
-      url: `https://multiembed.to/embed.php?video_id=${tmdbId}`,
+      source_name: 'Embed.su (Multi-Host)',
+      url: `https://embed.su/embed/movie/${tmdbId}`,
       quality: '720p',
       is_embed: true,
       type: 'iframe'
@@ -93,6 +102,20 @@ async function getEpisodeStreams(tmdbId, season, episode) {
 
   const sources = [
     {
+      source_name: 'Server 1 · MultiEmbed',
+      url: `https://multiembed.mov/?video_id=${tmdbId}&tmdb=1&s=${season}&e=${episode}`,
+      quality: '1080p',
+      is_embed: true,
+      type: 'iframe'
+    },
+    {
+      source_name: 'Server 2 · VidSrc.to',
+      url: `https://vidsrc.to/embed/tv/${tmdbId}/${season}/${episode}`,
+      quality: '1080p',
+      is_embed: true,
+      type: 'iframe'
+    },
+    {
       source_name: 'VidSrc.cc (Primary Server)',
       url: `https://vidsrc.cc/v2/embed/tv/${tmdbId}/${season}/${episode}`,
       quality: '1080p',
@@ -102,13 +125,6 @@ async function getEpisodeStreams(tmdbId, season, episode) {
     {
       source_name: 'VidSrc.vip (Ultra Fast)',
       url: `https://vidsrc.vip/embed/tv/${tmdbId}/${season}/${episode}`,
-      quality: '1080p',
-      is_embed: true,
-      type: 'iframe'
-    },
-    {
-      source_name: 'Embed.su (Multi-Host)',
-      url: `https://embed.su/embed/tv/${tmdbId}/${season}/${episode}`,
       quality: '1080p',
       is_embed: true,
       type: 'iframe'
@@ -130,13 +146,13 @@ async function getEpisodeStreams(tmdbId, season, episode) {
     {
       source_name: '2Embed (Classic HD)',
       url: `https://www.2embed.cc/embedtv/${tmdbId}&s=${season}&e=${episode}`,
-      quality: '1080p',
+      quality: '720p',
       is_embed: true,
       type: 'iframe'
     },
     {
-      source_name: 'SuperEmbed (Ad-Light)',
-      url: `https://multiembed.to/embed.php?video_id=${tmdbId}&s=${season}&e=${episode}`,
+      source_name: 'Embed.su (Multi-Host)',
+      url: `https://embed.su/embed/tv/${tmdbId}/${season}/${episode}`,
       quality: '720p',
       is_embed: true,
       type: 'iframe'
