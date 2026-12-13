@@ -18,9 +18,14 @@ interface HeroArticle {
   title: string;
   category: string;
   date?: string; // API serializes published_at as 'date'
+  published_at?: string;
   image?: string;
   excerpt?: string;
+  author?: string;
+  source_name?: string;
+  sourceName?: string;
   externalLink?: string; // API serializes external_link as 'externalLink'
+  external_link?: string;
 }
 
 interface HeroSectionProps {
@@ -58,7 +63,12 @@ const getCategoryLabel = (cat: string) => {
 
 const isBreaking = (dateStr?: string) => {
   if (!dateStr) return false;
-  return Date.now() - new Date(dateStr).getTime() < 90 * 60 * 1000; // within 90 min
+  return Date.now() - new Date(dateStr).getTime() < 30 * 60 * 1000; // within ~30 min
+};
+
+// Brand rule: the hero is RealSSA — never show the external publisher/author/hostname.
+const getSourceLabel = (_a?: HeroArticle | null) => {
+  return "RealSSA";
 };
 
 const HeroSection = ({ article: propArticle }: HeroSectionProps) => {
@@ -205,7 +215,7 @@ const HeroSection = ({ article: propArticle }: HeroSectionProps) => {
               <>
                 <span style={{ color: "rgba(255,255,255,0.25)" }}>·</span>
                 <span style={{ color: "rgba(255,255,255,0.5)", fontSize: "0.65rem", fontWeight: 600 }}>
-                  REALSSA
+                  {getSourceLabel(article).toUpperCase()}
                 </span>
               </>
               {article?.date && (

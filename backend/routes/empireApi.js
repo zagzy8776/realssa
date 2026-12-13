@@ -161,10 +161,52 @@ router.get('/prophecy/:matchId', async (req, res) => {
 
 // ── Behavior telemetry + insights ─────────────────────────────────────────
 // Beacon-safe: always returns 200 so navigator.sendBeacon never retries.
+let moduleEventsReadyPromise = null;
+async function ensureModuleEventsTable() {
+  if (moduleEventsReadyPromise) return moduleEventsReadyPromise;
+  moduleEventsReadyPromise = pgRun(`
+    CREATE TABLE IF NOT EXISTS module_events (
+      id BIGSERIAL PRIMARY KEY,
+      device_id TEXT NOT NULL DEFAULT '',
+      module TEXT NOT NULL DEFAULT '',
+      action TEXT NOT NULL DEFAULT '',
+      section TEXT NOT NULL DEFAULT '',
+      meta JSONB NOT NULL DEFAULT '{}'::jsonb,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_module_events_device ON module_events (device_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_module_events_module ON module_events (module, section, created_at DESC);
+  `).then(() => true).catch(() => {
+    moduleEventsReadyPromise = null;
+    return false;
+  });
+  return moduleEventsReadyPromise;
+}
+
 router.post('/behavior/report', (req, res) => {
   try {
     const payload = req.body || {};
     const deviceId = String(payload.deviceId || payload.device_id || 'anon').slice(0, 255);
+
+    // Homepage module instrumentation persists even when the in-memory
+    // behaviour profile has nothing to say (and on serverless resets).
+    if (payload.type === 'module_event') {
+      const { section, module, action, ts, ...meta } = payload;
+      ensureModuleEventsTable()
+        .then((ok) => (ok ? pgRun(
+          `INSERT INTO module_events (device_id, module, action, section, meta)
+           VALUES ($1,$2,$3,$4,$5::jsonb)`,
+          [
+            deviceId,
+            String(module || 'unknown').slice(0, 80),
+            String(action || 'click').slice(0, 40),
+            String(section || '').slice(0, 120),
+            JSON.stringify({ ...meta, clientTs: ts || null }),
+          ]
+        ) : null))
+        .catch(() => {}); // best-effort; never fail a beacon
+    }
+
     const rec = behavior.ingest({ ...payload, deviceId });
     if (rec) {
       // Best-effort persistence (user_behavior_patterns table, fail-soft)

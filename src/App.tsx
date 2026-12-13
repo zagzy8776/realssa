@@ -134,6 +134,8 @@ const router = createBrowserRouter(
       <Route path="/news" element={<NigerianNews />} />
       <Route path="/news-section" element={<Newssection />} />
       <Route path="/entertainment" element={<Newssection categoryFilter="entertainment" />} />
+      <Route path="/leisure" element={<Newssection categoryFilter="leisure" />} />
+      <Route path="/education" element={<Newssection categoryFilter="education" />} />
       <Route path="/jobs" element={<Jobs />} />
       <Route path="/read" element={<ReaderMode />} />
       <Route path="/world-directory" element={<WorldDirectory />} />

@@ -58,7 +58,9 @@ release-key.jks
 .vercel
 rust-engine/data/
 rust-engine/brain_weights.bin
-backend/data/
+backend/data/*
+!backend/data/validated_feeds.json
+!backend/data/validated_feeds_report.md
 scratch/
 
 # Accidental local artifacts / deploy secrets (never commit)

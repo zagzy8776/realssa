@@ -14,7 +14,7 @@ const DB_CONFIGS = [
       'nigerian-news', 'sports', 'business', 'politics',
       'crypto', 'entertainment', 'culture', 'lifestyle',
       'world', 'usa', 'uk', 'africa',
-      'ghana', 'kenya', 'south-africa', 'jobs', 'tech',
+      'ghana', 'kenya', 'south-africa', 'jobs', 'tech', 'leisure', 'education',
       'movies', 'cinema-movies', 'shows', 'series', 'episodes',
       'video_sources', 'stream_links'
     ]

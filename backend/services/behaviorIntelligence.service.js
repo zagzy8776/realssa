@@ -44,6 +44,7 @@ function getProfile(deviceId, now = Date.now()) {
       imageHovers: 0,
       priceLinger: 0,        // ms spent on price/crypto cards
       sessionStarted: now,
+      moduleClicks: {},     // module/section -> click count (homepage CTR)
     };
     profiles.set(deviceId, p);
     // Simple eviction when at capacity
@@ -68,6 +69,19 @@ function ingest(payload) {
   const now = Date.now();
   const p = getProfile(payload.deviceId, now);
   const events = Array.isArray(payload.events) ? payload.events : [];
+  // Homepage module instrumentation (trackModuleEvent) arrives as a single
+  // top-level event, not inside events[]. Normalise it so section clicks
+  // actually land in the profile / persistence path instead of vanishing.
+  if (payload.type === 'module_event') {
+    events.push({
+      type: 'module_event',
+      module: String(payload.module || 'unknown').slice(0, 80),
+      action: String(payload.action || 'click').slice(0, 40),
+      section: payload.section ? String(payload.section).slice(0, 120) : '',
+      category: payload.section ? String(payload.section).toLowerCase() : '',
+      dwellMs: 0,
+    });
+  }
 
   for (const ev of events) {
     if (!ev || typeof ev !== 'object') continue;
@@ -85,6 +99,15 @@ function ingest(payload) {
     if (ev.type === 'video_play') p.videoPlays += 1;
     if (ev.type === 'image_hover') p.imageHovers += 1;
     if (ev.type === 'price_linger') p.priceLinger += dwell;
+    if (ev.type === 'module_event') {
+      const key = `${String(ev.module || 'unknown').slice(0, 80)}:${String(ev.section || ev.category || '').slice(0, 120)}:${String(ev.action || 'click').slice(0, 40)}`;
+      p.moduleClicks = p.moduleClicks || {};
+      p.moduleClicks[key] = (p.moduleClicks[key] || 0) + 1;
+      // A section click is also an affinity signal for that section.
+      if (ev.category) {
+        p.affinities[ev.category] = (p.affinities[ev.category] || 0) + 1;
+      }
+    }
   }
 
   return buildRecommendation(p, now);
@@ -146,6 +169,7 @@ function buildRecommendation(p, now = Date.now()) {
       dwellTotal: Math.round(p.dwellTotal / 1000),
       videoPlays: p.videoPlays,
       imageHovers: p.imageHovers,
+      moduleClicks: p.moduleClicks || {},
     },
     computedAt: new Date(now).toISOString(),
   };

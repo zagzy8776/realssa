@@ -20,6 +20,9 @@ const { extractArticle } = require('./extractor');
 const { scrapeAndRehost } = require('./imagePipeline');
 const { analyzeArticleQuality } = require('./feedQuality');
 const { validateDiscoveredFeeds, updateFeedHealthMetrics } = require('./feedDiscovery');
+const { mergeValidated } = require('./validatedFeeds');
+const { sniffFeedBody } = require('./feedValidator');
+const { conditionalHeaders, recordValidators } = require('./conditionalFeedFetch');
 
 const SITE_URL = 'https://realssanews.com.ng';
 
@@ -328,6 +331,25 @@ const FEED_CATEGORIES = [
     ]
   },
   {
+    category: 'leisure',
+    feeds: [
+      'https://www.theguardian.com/travel/rss',
+      'https://www.theguardian.com/lifeandstyle/rss',
+      'https://www.theguardian.com/fashion/rss',
+      'https://skift.com/feed/',
+      'https://feeds.npr.org/1048/rss.xml'
+    ]
+  },
+  {
+    category: 'education',
+    feeds: [
+      'https://www.myschoolgist.com/feed/',
+      'https://www.theguardian.com/education/rss',
+      'https://feeds.bbci.co.uk/news/education/rss.xml',
+      'https://www.nature.com/nature.rss'
+    ]
+  },
+  {
     // Social media pull via Nitter RSS (free, no API key needed)
     // Nitter mirrors Twitter/X accounts as RSS feeds
     // Format: https://nitter.net/<handle>/rss
@@ -619,8 +641,14 @@ async function ingestAllFeeds(pool, rssParser, targetCategory = null) {
     }
   }
 
-  // 1. Merge base FEED_CATEGORIES with world_feeds.json
-  let allCategories = [...FEED_CATEGORIES];
+  // 1. Merge base FEED_CATEGORIES with world_feeds.json.
+  // Live-validated registry feeds (backend/data/validated_feeds.json) are
+  // merged first so only feeds that passed status+sniff+parse+items checks
+  // lead each category; incumbents remain as fallback.
+  let allCategories = FEED_CATEGORIES.map(c => ({
+    ...c,
+    feeds: mergeValidated(c.feeds || [], c.category)
+  }));
   try {
     const worldFeedsData = require('../data/world_feeds.json');
     for (const [slug, data] of Object.entries(worldFeedsData)) {
@@ -798,15 +826,21 @@ async function ingestAllFeeds(pool, rssParser, targetCategory = null) {
       return fetch(url, {
         headers: {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-          'Accept': 'application/rss+xml, application/xml, text/xml, */*'
+          'Accept': 'application/rss+xml, application/xml, text/xml, */*',
+          ...conditionalHeaders(url)
         },
         signal: AbortSignal.timeout(25000)
       })
         .then(res => {
+          if (res.status === 304) return null; // unchanged — skip parse/insert
           if (!res.ok) throw new Error(`Status code ${res.status}`);
+          recordValidators(url, res.headers, null);
           return res.text();
         })
         .then(xmlText => {
+          if (xmlText === null) return { items: [], __notModified: true }; // 304 sentinel
+          // Runtime validation: reject HTML error/challenge pages before parse.
+          if (!sniffFeedBody(xmlText)) throw new Error('Not a feed body (HTML or non-feed response)');
           const sanitizedXml = xmlText.replace(/&(?!amp;|lt;|gt;|quot;|#39;)/g, '&amp;');
           return rssParser.parseString(sanitizedXml);
         })

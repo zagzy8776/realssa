@@ -129,6 +129,45 @@ const sendJson = (res, statusCode, payload) => {
 };
 
 const originalHandle = app.handle.bind(app);
+const moduleEventsReady = new WeakMap(); // Vercel pool -> Promise<boolean>
+const readJsonBody = async (req) => {
+  if (req.body && typeof req.body === 'object') return req.body;
+  if (typeof req.body === 'string' && req.body) {
+    try { return JSON.parse(req.body); } catch { return {}; }
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 64 * 1024) break;
+    chunks.push(chunk);
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { return {}; }
+};
+const ensureModuleEventsTable = async (pool) => {
+  if (!pool) return false;
+  const existing = moduleEventsReady.get(pool);
+  if (existing) return existing;
+  const promise = pool.query(`
+    CREATE TABLE IF NOT EXISTS module_events (
+      id BIGSERIAL PRIMARY KEY,
+      device_id TEXT NOT NULL DEFAULT '',
+      module TEXT NOT NULL DEFAULT '',
+      action TEXT NOT NULL DEFAULT '',
+      section TEXT NOT NULL DEFAULT '',
+      meta JSONB NOT NULL DEFAULT '{}'::jsonb,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_module_events_device ON module_events (device_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_module_events_module ON module_events (module, section, created_at DESC);
+  `).then(() => true).catch((error) => {
+    moduleEventsReady.delete(pool);
+    console.warn('[Vercel Behavior] module_events init failed:', error.message);
+    return false;
+  });
+  moduleEventsReady.set(pool, promise);
+  return promise;
+};
 const { ingestCronCategory } = require('../backend/services/cronIngestionFast');
 const { ensureRssSchema } = require('../backend/services/ensureRssSchema');
 
@@ -313,7 +352,7 @@ const maybeRefreshSparseCategory = async (parsed, pool) => {
   const allowedCategories = new Set([
     'nigerian', 'nigerian-news', 'ghana', 'kenya', 'south-africa', 'uk', 'usa',
     'crypto', 'culture', 'entertainment', 'jobs', 'tech', 'business', 'science',
-    'lifestyle', 'sports'
+    'lifestyle', 'sports', 'leisure', 'education'
   ]);
   if (!allowedCategories.has(category)) return;
   const last = sparseCategoryRefresh.get(category) || 0;
@@ -345,8 +384,78 @@ const maybeRefreshSparseCategory = async (parsed, pool) => {
   }
 };
 
+// Shared utility proxies: third-party weather/FX are fetched once per
+// cold instance (and edge-cached) instead of once per visitor. The client
+// additionally localStorage-caches for 10 min (see UtilityStrip/useWeather).
+const utilityCache = new Map(); // key -> { data, at }
+const UTILITY_TTL_MS = 10 * 60 * 1000;
+const getUtility = async (key, fetcher) => {
+  const hit = utilityCache.get(key);
+  if (hit && Date.now() - hit.at < UTILITY_TTL_MS) return hit.data;
+  const data = await fetcher();
+  if (data) utilityCache.set(key, { data, at: Date.now() });
+  return data || hit?.data || null;
+};
+const fetchUtilityFx = async () => {
+  const res = await fetch('https://open.er-api.com/v6/latest/NGN', { signal: AbortSignal.timeout(5000) });
+  if (!res.ok) throw new Error(`FX ${res.status}`);
+  const data = await res.json();
+  const rates = data?.rates || {};
+  if (!rates.USD) return null;
+  return {
+    usd: 1 / rates.USD,
+    gbp: rates.GBP ? 1 / rates.GBP : undefined,
+    eur: rates.EUR ? 1 / rates.EUR : undefined,
+  };
+};
+const fetchUtilityWeather = async (parsed) => {
+  const lat = Number(parsed.searchParams.get('lat'));
+  const lon = Number(parsed.searchParams.get('lon'));
+  const hasCoords = Number.isFinite(lat) && Number.isFinite(lon) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180;
+  const query = hasCoords ? `${lat},${lon}` : '';
+  const key = hasCoords ? `wx:${lat.toFixed(2)},${lon.toFixed(2)}` : 'wx:default';
+  return getUtility(key, async () => {
+    const res = await fetch(`https://wttr.in/${query}?format=j1`, { signal: AbortSignal.timeout(5000) });
+    if (!res.ok) throw new Error(`Weather ${res.status}`);
+    const data = await res.json();
+    const current = data.current_condition?.[0];
+    const nearestArea = data.nearest_area?.[0];
+    const city = nearestArea?.areaName?.[0]?.value || '';
+    const country = nearestArea?.country?.[0]?.value || '';
+    if (!current?.temp_C || !city) return null;
+    return {
+      temp: `${current.temp_C}°C`,
+      condition: current.weatherDesc?.[0]?.value || 'Clear',
+      location: country ? `${city}, ${country}` : city,
+      country,
+      humidity: `${current.humidity ?? '--'}%`,
+      windSpeed: `${current.windspeedKmph ?? '--'} km/h`,
+    };
+  });
+};
+
 const handleStableApi = async (parsed, req, res, pool) => {
   if (!pool || req.method !== 'GET') return false;
+  if (parsed.pathname === '/api/utility/fx') {
+    try {
+      const fx = await getUtility('fx:NGN', fetchUtilityFx);
+      try { res.setHeader('Cache-Control', 'public, s-maxage=600, stale-while-revalidate=1800'); } catch {}
+      return sendJson(res, 200, fx || {}), true;
+    } catch (error) {
+      console.warn('[Vercel Utility] FX proxy failed:', error.message);
+      return sendJson(res, 200, {}), true;
+    }
+  }
+  if (parsed.pathname === '/api/utility/weather') {
+    try {
+      const weather = await fetchUtilityWeather(parsed);
+      try { res.setHeader('Cache-Control', 'public, s-maxage=600, stale-while-revalidate=1800'); } catch {}
+      return sendJson(res, 200, weather || {}), true;
+    } catch (error) {
+      console.warn('[Vercel Utility] Weather proxy failed:', error.message);
+      return sendJson(res, 200, {}), true;
+    }
+  }
   // ── Native sports player: prefer the rich aggregating service (direct .m3u8
   //    sources, live + upcoming). The DB table alone has no stream URLs, so
   //    without this prod cards had nothing to play natively.
@@ -511,6 +620,38 @@ app.handle = async function realssaVercelHandle(req, res, out) {
     }
     const externalCommentsHandled = await handleExternalComments(parsed, req, res, readyPool);
     if (externalCommentsHandled) return;
+    // trackModuleEvent beacons land here on Vercel (the Express router in
+    // backend/server.js is only reached via originalHandle below, and the
+    // DB-gated path above would otherwise 503 before it). Beacon-safe:
+    // always 200 so sendBeacon never retries.
+    if (req.method === 'POST' && parsed.pathname === '/api/behavior/report') {
+      try {
+        const payload = await readJsonBody(req);
+        if (payload && payload.type === 'module_event') {
+          const deviceId = String(payload.deviceId || payload.device_id || 'anon').slice(0, 255);
+          const { section, module, action, ts, ...meta } = payload;
+          if (await ensureModuleEventsTable(readyPool)) {
+            await readyPool.query(
+              `INSERT INTO module_events (device_id, module, action, section, meta)
+               VALUES ($1,$2,$3,$4,$5::jsonb)`,
+              [
+                deviceId,
+                String(module || 'unknown').slice(0, 80),
+                String(action || 'click').slice(0, 40),
+                String(section || '').slice(0, 120),
+                JSON.stringify({ ...meta, clientTs: ts || null }),
+              ]
+            );
+          }
+          try {
+            const behavior = require('../backend/services/behaviorIntelligence.service');
+            behavior.ingest({ ...payload, deviceId });
+          } catch { /* in-memory profile is best-effort */ }
+        }
+      } catch { /* never fail a beacon */ }
+      if (!res.headersSent) { res.statusCode = 200; res.setHeader('Content-Type', 'text/plain'); res.end('OK'); }
+      return;
+    }
     await maybeRefreshSparseCategory(parsed, readyPool);
     const stableHandled = await handleStableApi(parsed, req, res, readyPool);
     if (stableHandled) return;

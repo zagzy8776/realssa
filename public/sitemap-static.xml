@@ -8,6 +8,8 @@
   <url><loc>https://www.realssanews.com.ng/crypto</loc><changefreq>hourly</changefreq><priority>0.8</priority></url>
   <url><loc>https://www.realssanews.com.ng/videos</loc><changefreq>hourly</changefreq><priority>0.8</priority></url>
   <url><loc>https://www.realssanews.com.ng/culture</loc><changefreq>daily</changefreq><priority>0.8</priority></url>
+  <url><loc>https://www.realssanews.com.ng/leisure</loc><changefreq>daily</changefreq><priority>0.8</priority></url>
+  <url><loc>https://www.realssanews.com.ng/education</loc><changefreq>daily</changefreq><priority>0.8</priority></url>
   <url><loc>https://www.realssanews.com.ng/nigeria</loc><changefreq>hourly</changefreq><priority>0.8</priority></url>
   <url><loc>https://www.realssanews.com.ng/ghana</loc><changefreq>hourly</changefreq><priority>0.7</priority></url>
   <url><loc>https://www.realssanews.com.ng/kenya</loc><changefreq>hourly</changefreq><priority>0.7</priority></url>

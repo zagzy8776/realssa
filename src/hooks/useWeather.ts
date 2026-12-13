@@ -1,15 +1,18 @@
 import { useState, useEffect } from "react";
+import { apiUrl } from "@/lib/api-base";
 
 export interface WeatherData {
   temp: string;
   condition: string;
   location: string;
+  /** wttr.in country name (e.g. "Ghana") — used to derive /country/<slug>. */
+  country?: string;
   humidity: string;
   windSpeed: string;
 }
 
-const CACHE_KEY = "realssa_weather_cache_v1";
-const CACHE_TTL_MS = 20 * 60 * 1000; // 20 minutes
+const CACHE_KEY = "realssa_weather_cache_v2";
+const CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes (renders instantly from cache)
 
 type CachePayload = {
   data: WeatherData;
@@ -48,28 +51,26 @@ function isFresh(cache: CachePayload | null): boolean {
 }
 
 async function fetchFromWttr(lat?: number, lon?: number): Promise<WeatherData> {
-  const query = lat !== undefined && lon !== undefined ? `${lat},${lon}` : "";
-  const res = await fetch(`https://wttr.in/${query}?format=j1`, {
+  // Proxy through our own API so wttr.in is hit once per shared cache
+  // window, not once per visitor (wttr.in rate-limits per-IP aggressively).
+  const qs = lat !== undefined && lon !== undefined ? `?lat=${lat}&lon=${lon}` : "";
+  const res = await fetch(apiUrl(`/api/utility/weather${qs}`), {
     signal: AbortSignal.timeout(5000),
   });
   if (!res.ok) throw new Error(`Weather API ${res.status}`);
 
   const data = await res.json();
-  const current = data.current_condition?.[0];
-  const nearestArea = data.nearest_area?.[0];
-  const city = nearestArea?.areaName?.[0]?.value || "";
-  const country = nearestArea?.country?.[0]?.value || "";
-
-  if (!current?.temp_C || !city) {
+  if (!data?.temp || !data?.location) {
     throw new Error("Incomplete weather payload");
   }
 
   return {
-    temp: `${current.temp_C}°C`,
-    condition: current.weatherDesc?.[0]?.value || "Clear",
-    location: country ? `${city}, ${country}` : city,
-    humidity: `${current.humidity ?? "--"}%`,
-    windSpeed: `${current.windspeedKmph ?? "--"} km/h`,
+    temp: String(data.temp),
+    condition: String(data.condition || "Clear"),
+    location: String(data.location),
+    country: data.country ? String(data.country) : undefined,
+    humidity: String(data.humidity ?? "--"),
+    windSpeed: String(data.windSpeed ?? "--"),
   };
 }
 

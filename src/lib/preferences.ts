@@ -51,6 +51,28 @@ export async function logCategoryPreference(category: string, weight = 1) {
 /**
  * Returns the user's currently preferred categories sorted by interaction count.
  */
+/**
+ * Per-module click/scroll instrumentation for the homepage. Fire-and-forget
+ * beacon to the existing behaviour endpoint; never blocks navigation.
+ */
+export function trackModuleEvent(module: string, action: "click" | "view" | "scroll", meta: Record<string, unknown> = {}) {
+  const payload = { type: "module_event", module, action, ts: Date.now(), ...meta };
+  try {
+    const deviceId = localStorage.getItem("realssa_device_uuid") || "";
+    if (navigator.sendBeacon) {
+      const blob = new Blob([JSON.stringify({ deviceId, ...payload })], { type: "application/json" });
+      navigator.sendBeacon("/api/behavior/report", blob);
+    } else {
+      fetch("/api/behavior/report", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deviceId, ...payload }),
+        keepalive: true,
+      }).catch(() => {});
+    }
+  } catch { /* instrumentation must never break the page */ }
+}
+
 export function getPreferredCategories(): string[] {
   try {
     const prefs = JSON.parse(localStorage.getItem('realssa_preferences') || '{}');

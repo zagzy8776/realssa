@@ -65,7 +65,7 @@ const SkeletonCard: React.FC<SkeletonCardProps> = ({
 
       {/* Image Skeleton */}
       <div className="px-4 pt-2 pb-0 w-full">
-        <div className="relative w-full aspect-video rounded-[6px] mb-0 overflow-hidden" style={{ background: 'rgba(44, 39, 50, 0.5)' }}>
+        <div className="relative w-full aspect-[2/1] rounded-[6px] mb-0 overflow-hidden" style={{ background: 'rgba(44, 39, 50, 0.5)' }}>
           <div className="absolute inset-0 glass-skeleton" style={{ backgroundSize: '200% 100%' }} />
         </div>
       </div>

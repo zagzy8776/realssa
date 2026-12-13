@@ -97,6 +97,34 @@ const Footer = () => {
           </div>
         </div>
 
+        {/* Visible source list — what RealSSA actually aggregates (below the fold) */}
+        <div className="mt-10 border-t border-border pt-6">
+          <h4 className="text-sm font-semibold text-foreground mb-3">Our sources</h4>
+          <ul className="flex flex-wrap gap-x-4 gap-y-2 text-xs text-muted-foreground">
+            {[
+              ['Premium Times', 'https://www.premiumtimesng.com'],
+              ['Vanguard', 'https://www.vanguardngr.com'],
+              ['The Guardian Nigeria', 'https://guardian.ng'],
+              ['BBC', 'https://www.bbc.com'],
+              ['Al Jazeera', 'https://www.aljazeera.com'],
+              ['Complete Sports', 'https://www.completesports.com'],
+              ['TechCabal', 'https://techcabal.com'],
+              ['Techpoint Africa', 'https://techpoint.africa'],
+              ['BellaNaija', 'https://www.bellanaija.com'],
+              ['Cointelegraph', 'https://cointelegraph.com'],
+              ['MySchoolGist', 'https://www.myschoolgist.com'],
+              ['Skift', 'https://skift.com'],
+            ].map(([name, href]) => (
+              <li key={href}>
+                <a href={href} target="_blank" rel="noopener noreferrer" className="hover:text-primary transition-colors">{name}</a>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-3 text-xs text-muted-foreground">
+            Plus 100+ more publishers via validated RSS — full list in our feeds registry.
+          </p>
+        </div>
+
         {/* Copyright */}
         <div className="mt-10 pt-6 border-t border-border text-center flex flex-col sm:flex-row items-center justify-between">
           <p className="text-sm text-muted-foreground">

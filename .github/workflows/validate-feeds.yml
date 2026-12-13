@@ -1,0 +1,33 @@
+name: Validate Feeds
+
+on:
+  schedule:
+    - cron: '0 7 * * 1' # Every Monday at 7am UTC (weekly re-validation)
+  workflow_dispatch:    # Allow manual trigger from GitHub Actions UI
+
+permissions:
+  contents: write
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install validator deps
+        run: npm ci --legacy-peer-deps --ignore-scripts
+      - name: Validate candidate feeds
+        run: node backend/scripts/validateFeeds.js --concurrency 2
+      - name: Auto-commit registry updates
+        run: |
+          if git diff --quiet -- backend/data/validated_feeds.json backend/data/validated_feeds_report.md; then
+            echo "No feed changes this week."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add backend/data/validated_feeds.json backend/data/validated_feeds_report.md
+          git commit -m "chore(feeds): weekly validated-feeds refresh [skip ci]"
+          git push

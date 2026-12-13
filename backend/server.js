@@ -1489,7 +1489,7 @@ app.get('/api/articles/most-read', async (req, res) => {
     if (!process.env.DATABASE_URL) return res.json([]);
     const result = await pool.query(
       `SELECT 'rss-' || id as id, title, image, category, external_link,
-              published_at as date, source_name as author, view_count,
+              published_at as date, 'RealSSA' as author, view_count,
               original_excerpt as excerpt, '3 min read' as read_time
        FROM rss_articles
        WHERE image IS NOT NULL AND image != ''
@@ -1499,6 +1499,7 @@ app.get('/api/articles/most-read', async (req, res) => {
     );
     res.json(result.rows.map(r => ({
       ...r,
+      author: 'RealSSA',
       externalLink: r.external_link,
       readTime: r.read_time,
       views: r.view_count || 0
@@ -2057,6 +2058,12 @@ const parser = new Parser({
   }
 });
 
+// Live-validated registry (backend/data/validated_feeds.json): feeds that
+// passed status + body-sniff + parse + >=1 item checks lead each category.
+const { mergeValidated } = require('./services/validatedFeeds');
+const { sniffFeedBody } = require('./services/feedValidator');
+const { conditionalHeaders, recordValidators } = require('./services/conditionalFeedFetch');
+
 // Nigerian News RSS feeds
 const nigerianFeeds = [
   'https://www.premiumtimesng.com/rss.xml',
@@ -2143,8 +2150,8 @@ const ukFeeds = [
   'https://www.thesun.co.uk/rss.xml'
 ];
 
-// Sports News RSS feeds
-const sportsFeeds = [
+// Sports News RSS feeds (validated registry merged in at load below)
+const sportsFeeds = mergeValidated([
   'https://allafrica.com/tools/headlines/rdf/sport/headlines.rdf',
   'https://allafrica.com/tools/headlines/rdf/soccer/headlines.rdf',
   'https://allafrica.com/tools/headlines/rdf/athletics/headlines.rdf',
@@ -2167,7 +2174,7 @@ const sportsFeeds = [
   'https://www.sportingnews.com/rss.xml',
   'https://www.bleacherreport.com/rss.xml',
   'https://www.goal.com/en-us/feeds/news'
-];
+], 'sports');
 
 // USA News RSS feeds
 const usaFeeds = [
@@ -2207,11 +2214,35 @@ const cultureFeeds = [
   'https://zambianmusicblog.co/rss'
 ];
 
-const entertainmentFeeds = [
+const entertainmentFeeds = mergeValidated([
   'https://variety.com/feed/',
   'https://deadline.com/feed/',
-  'https://www.pulse.ng/entertainment/rss'
-];
+  'https://www.pulse.ng/entertainment/rss',
+  'https://www.hollywoodreporter.com/feed/',
+  'https://www.billboard.com/feed/',
+  'https://www.rollingstone.com/feed/',
+  'https://www.bellanaija.com/feed',
+  'https://www.lindaikejisblog.com/feed'
+], 'entertainment');
+
+const leisureFeeds = mergeValidated([
+  'https://www.theguardian.com/travel/rss',
+  'https://www.theguardian.com/lifeandstyle/rss',
+  'https://www.theguardian.com/fashion/rss',
+  'https://wwd.com/fashion-news/feed/',
+  'https://www.elle.com/rss/default.xml',
+  'https://www.vogue.com/feed/rss',
+  'https://www.eater.com/rss/index.xml',
+  'https://skift.com/feed/',
+  'https://feeds.npr.org/1048/rss.xml'
+], 'leisure');
+
+const educationFeeds = mergeValidated([
+  'https://www.myschoolgist.com/feed/',
+  'https://www.theguardian.com/education/rss',
+  'https://feeds.bbci.co.uk/news/education/rss.xml',
+  'https://www.nature.com/nature.rss'
+], 'education');
 
 const jobsFeeds = [
   'https://weworkremotely.com/remote-jobs.rss',
@@ -2316,12 +2347,17 @@ const fetchRSSFeeds = async (feeds) => {
       const res = await fetch(feedUrl, {
         headers: {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-          'Accept': 'application/rss+xml, application/xml, text/xml, */*'
+          'Accept': 'application/rss+xml, application/xml, text/xml, */*',
+          ...conditionalHeaders(feedUrl)
         },
         signal: AbortSignal.timeout(15000)
       });
+      if (res.status === 304) continue; // unchanged — skip parse/insert
       if (!res.ok) throw new Error(`Status code ${res.status}`);
       const xmlText = await res.text();
+      recordValidators(feedUrl, res.headers, xmlText, { cacheBody: true });
+      // Runtime validation: HTML challenge/error pages are not feeds.
+      if (!sniffFeedBody(xmlText)) throw new Error('Not a feed body (HTML or non-feed response)');
       const sanitizedXml = xmlText.replace(/&(?!amp;|lt;|gt;|quot;|#39;)/g, '&amp;');
       const feed = await parser.parseString(sanitizedXml);
 
@@ -3671,6 +3707,12 @@ app.get('/api/news/science', makeDbFirstRoute('science', scienceFeeds, 'science'
 // Get Lifestyle news — DB-first
 app.get('/api/news/lifestyle', makeDbFirstRoute('lifestyle', lifestyleFeeds, 'lifestyle'));
 
+// Get Leisure news — DB-first (travel, food, fashion, experiences)
+app.get('/api/news/leisure', makeDbFirstRoute('leisure', leisureFeeds, 'leisure'));
+
+// Get Education news — DB-first (exams, admissions, schools, study)
+app.get('/api/news/education', makeDbFirstRoute('education', educationFeeds, 'education'));
+
 // Get Sports news — DB-first, live RSS fallback if < 5 results
 app.get('/api/news/sports', async (req, res) => {
   try {
@@ -4304,6 +4346,8 @@ app.get('/pages-sitemap.xml', async (req, res) => {
       { loc: `${SITE}/reels`, changefreq: 'daily', priority: 0.8 },
       { loc: `${SITE}/sports`, changefreq: 'daily', priority: 0.8 },
       { loc: `${SITE}/videos`, changefreq: 'daily', priority: 0.8 },
+      { loc: `${SITE}/leisure`, changefreq: 'daily', priority: 0.8 },
+      { loc: `${SITE}/education`, changefreq: 'daily', priority: 0.8 },
       { loc: `${SITE}/saved`, changefreq: 'weekly', priority: 0.5 },
     ];
 

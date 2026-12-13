@@ -1,6 +1,6 @@
 import mastheadLogo from '@/assets/realssa-masthead.webp';
 import React, { useEffect, useRef, useState } from 'react';
-import { Bell, BookOpen, ChevronDown, Clock3, Film, Globe2, Home, KeyRound, LogOut, Menu, MonitorSmartphone, Moon, Newspaper, Radio, Search, Sparkles, Sun, Tv, X } from 'lucide-react';
+import { Bell, BookOpen, ChevronDown, Clock3, Film, Globe2, Home, KeyRound, LogOut, MapPin, Menu, MonitorSmartphone, Moon, Newspaper, Radio, Search, Sparkles, Sun, Tv, X } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
@@ -27,6 +27,11 @@ const primaryLinks = [
   { label: 'Crypto', href: '/crypto', icon: Sparkles },
 ];
 
+// Education has only 5 validated feeds — keep it discoverable but marked
+// "New" (not a primary nav peer) until the weekly validator returns >= 8.
+const EDUCATION_MIN_FEEDS = 8;
+const EDUCATION_VALIDATED_FEEDS = 5;
+
 const categoryLinks = [
   { label: 'Breaking', href: '/for-you' },
   { label: 'Nigeria', href: '/nigeria' },
@@ -39,7 +44,28 @@ const categoryLinks = [
   { label: 'Crypto', href: '/crypto' },
   { label: 'Trending', href: '/trending' },
   { label: 'Culture', href: '/culture' },
+  { label: 'Leisure', href: '/leisure' },
+  // Below the feed threshold Education stays reachable but badged "New"
+  // rather than presented as a full-strength category peer.
+  ...(EDUCATION_VALIDATED_FEEDS >= EDUCATION_MIN_FEEDS
+    ? [{ label: 'Education', href: '/education' }]
+    : [{ label: 'Education', href: '/education', badge: 'New' }]),
 ];
+
+/** Derive a /country/:slug href from a wttr.in location string. */
+function countryHrefFromWeather(weather: { location: string; country?: string } | null | undefined): string | null {
+  if (!weather?.location) return null;
+  const raw = weather.country || weather.location.split(',').slice(-1)[0] || '';
+  const slug = raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/['’]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+  return slug ? `/country/${slug}` : null;
+}
 
 type Suggestion = { url: string; title: string; isSearch?: boolean };
 
@@ -52,7 +78,7 @@ const Header: React.FC = () => {
   const { unreadCount } = useNotifications();
   const { currentArticle } = useGlobalAudio();
   const { points, streak } = useXPStore();
-  const weather = useWeather();
+  const { weather } = useWeather();
 
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -259,13 +285,38 @@ const Header: React.FC = () => {
 
           <div className="hidden items-center gap-2 overflow-x-auto border-t border-border/70 py-2.5 md:flex">
             <span className="mr-2 flex shrink-0 items-center gap-2 text-[10px] font-black uppercase tracking-[0.18em] text-muted-foreground"><span className="h-2 w-2 animate-pulse rounded-full bg-red-500" /> Live desk</span>
-            {categoryLinks.map(({ label, href }) => (
-              <Link key={href} to={href} className={cn('shrink-0 rounded-lg px-2.5 py-1.5 text-xs font-bold text-foreground/65 hover:bg-muted hover:text-foreground', active(href) && 'bg-muted text-foreground')}>
+            {categoryLinks.map(({ label, href, badge }) => (
+              <Link key={href} to={href} className={cn('inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold text-foreground/65 hover:bg-muted hover:text-foreground', active(href) && 'bg-muted text-foreground')}>
                 {label}
+                {badge && (
+                  <span className="rounded-full bg-primary/15 px-1.5 py-px text-[9px] font-black uppercase tracking-wider text-primary">
+                    {badge}
+                  </span>
+                )}
               </Link>
             ))}
             <span className="ml-auto hidden shrink-0 items-center gap-3 text-xs font-semibold text-muted-foreground xl:flex">
-              {weather?.temperature != null && <span>{weather.location} · {weather.temperature}°</span>}
+              {weather?.temp != null && (() => {
+                const href = countryHrefFromWeather(weather);
+                return href ? (
+                  <Link
+                    to={href}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-bold text-foreground hover:bg-muted"
+                    aria-label={`News near ${weather.location}`}
+                  >
+                    <MapPin size={12} className="text-primary" />
+                    {weather.location} · {weather.temp}
+                  </Link>
+                ) : (
+                  <span
+                    className="inline-flex shrink-0 items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold text-muted-foreground"
+                    aria-label={`Weather in ${weather.location}`}
+                  >
+                    <MapPin size={12} className="text-primary" />
+                    {weather.location} · {weather.temp}
+                  </span>
+                );
+              })()}
               {currentArticle && <span className="inline-flex items-center gap-2"><Clock3 size={12} />{currentArticle.title}</span>}
             </span>
           </div>

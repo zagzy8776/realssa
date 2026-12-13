@@ -6,6 +6,7 @@ const {
   enrichArticleImages,
   BRAND_FALLBACK,
 } = require('../backend/services/enrichFeedImages');
+const { conditionalHeaders, recordValidators, cachedBody } = require('../backend/services/conditionalFeedFetch');
 
 // Resilient homepage read path. It does not depend on PostgreSQL being populated.
 // Aiven remains the persistence/analytics store, while this endpoint can always
@@ -120,9 +121,19 @@ const FEEDS = {
 
 const BLOCKED_HOSTS = new Set(['espn.com', 'skysports.com', 'dailymaverick.co.za', 'edition.cnn.com']);
 const cache = { articles: [], timestamp: 0, promise: null };
-const CACHE_TTL = 15 * 1000; // 15 seconds — fresh on every visit
+const CACHE_TTL = 5 * 60 * 1000; // 5 min in-instance; conditional GET handles upstream freshness
 const MAX_ARTICLE_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const FEED_TIMEOUT = 5000;
+// Bounded fan-out: FEEDS is static today, but cap per category + total
+// concurrency so a future registry merge cannot re-download the world.
+const MAX_FEEDS_PER_CATEGORY = Math.max(
+  1,
+  Number.parseInt(process.env.MAX_FEEDS_PER_CATEGORY || '40', 10) || 40
+);
+const FEED_FETCH_CONCURRENCY = Math.max(
+  1,
+  Number.parseInt(process.env.HOME_FEED_FETCH_CONCURRENCY || '8', 10) || 8
+);
 
 function cleanText(value, max = 1200) {
   return cleanSocialText(cleanSocialText(String(value || '')))
@@ -210,25 +221,59 @@ async function fetchFeed(url) {
     const response = await fetch(url, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (compatible; RealSSA-News/2.2; +https://realssanews.com.ng)',
-        'Accept': 'application/rss+xml, application/atom+xml, application/xml, text/xml, */*'
+        'Accept': 'application/rss+xml, application/atom+xml, application/xml, text/xml, */*',
+        ...conditionalHeaders(url)
       },
       signal: AbortSignal.timeout(FEED_TIMEOUT)
     });
+    if (response.status === 304) {
+      const cached = cachedBody(url);
+      return cached ? parseFeed(cached) : [];
+    }
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return parseFeed(await response.text());
+    const xmlText = await response.text();
+    recordValidators(url, response.headers, xmlText, { cacheBody: true });
+    return parseFeed(xmlText);
   } catch (error) {
     console.warn(`[Home RSS] ${url}: ${error.message}`);
-    return [];
+    const cached = cachedBody(url);
+    return cached ? parseFeed(cached) : [];
   }
+}
+
+async function mapWithConcurrency(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const workers = Array.from(
+    { length: Math.min(Math.max(1, limit), items.length) },
+    async () => {
+      while (next < items.length) {
+        const i = next++;
+        out[i] = await fn(items[i]);
+      }
+    }
+  );
+  await Promise.all(workers);
+  return out;
 }
 
 async function refreshCache() {
   if (cache.promise) return cache.promise;
   cache.promise = (async () => {
-    const jobs = Object.entries(FEEDS).flatMap(([category, urls]) =>
-      urls.map(url => fetchFeed(url).then(items => ({ category, items })))
-    );
-    const results = await Promise.allSettled(jobs);
+    const jobs = Object.entries(FEEDS).flatMap(([category, urls]) => {
+      const capped = (urls || []).slice(0, MAX_FEEDS_PER_CATEGORY);
+      if (capped.length < (urls || []).length) {
+        console.warn(
+          `[Home RSS] ${category}: truncating ${(urls || []).length} -> ${capped.length} feeds (MAX_FEEDS_PER_CATEGORY)`
+        );
+      }
+      return capped.map(url => ({ category, url }));
+    });
+    const fetched = await mapWithConcurrency(jobs, FEED_FETCH_CONCURRENCY, async job => ({
+      category: job.category,
+      items: await fetchFeed(job.url),
+    }));
+    const results = fetched.map(value => ({ status: 'fulfilled', value }));
     const articles = [];
     const seen = new Set();
 

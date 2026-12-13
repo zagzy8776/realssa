@@ -10,6 +10,7 @@ import NewsCard from "@/components/NewsCard";
 import NewsTicker from "@/components/NewsTicker";
 import SEO from "@/components/SEO";
 import { useEffect, useState, useRef, useCallback } from "react";
+import { trackModuleEvent } from "@/lib/preferences";
 import ReadProgressBar from "@/components/ReadProgressBar";
 import { usePullToRefresh } from "@/hooks/usePullToRefresh";
 import { SkeletonGrid } from "@/components/SkeletonCard";
@@ -19,6 +20,8 @@ import LoadingOverlay from "@/components/LoadingOverlay";
 import StoryGroupCard from "@/components/StoryGroupCard";
 import { Search, RefreshCw } from "lucide-react";
 import HomepageLiveFootball from '@/components/HomepageLiveFootball';
+import UtilityStrip from '@/components/UtilityStrip';
+import ForYouRail from '@/components/ForYouRail';
 import HomepageVideoHub from '@/components/HomepageVideoHub';
 import RealSSASearchModal from "@/components/RealSSASearchModal";
 import { useNavigate } from "react-router-dom";
@@ -338,6 +341,19 @@ const Index = () => {
     return item.image.startsWith('//') ? 'https:' + item.image : item.image;
   };
 
+  // Brand rule: hero side-stories are RealSSA — never show external source.
+  const sourceLabel = (_a: any) => 'REALSSA';
+  const ageLabel = (a: any) => {
+    const raw = a.date || a.published_at;
+    if (!raw) return '';
+    const diff = Math.floor((Date.now() - new Date(raw).getTime()) / 60000);
+    if (Number.isNaN(diff) || diff < 0) return '';
+    if (diff < 1) return 'just now';
+    if (diff < 60) return `${diff}m ago`;
+    if (diff < 1440) return `${Math.floor(diff / 60)}h ago`;
+    return new Date(raw).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  };
+
   const getFilteredArticles = () => {
     if (activeFilter === 'sports') return allArticles.filter((a: any) => a.category === 'sports');
     if (activeFilter === 'nigeria') return allArticles.filter((a: any) => ['nigerian-news','nigeria','nigerian-politics','nigerian-business'].includes(a.category || ''));
@@ -354,6 +370,28 @@ const Index = () => {
     article.id !== heroArticle?.id && article.image && !/(placeholder|logo|icon|favicon)/i.test(article.image)
   ).slice(0, 2);
   const topStories = allArticles.filter((article: any) => article.id !== heroArticle?.id).slice(0, 3);
+
+  // Sectioned homepage (not a river): one lead + three text rows per section.
+  const byCategory = (cats: string[]) =>
+    discoverArticles.filter((a: any) => cats.includes(a.category || ''));
+  const homeSections = [
+    { title: 'Nigeria', href: '/nigeria', cats: ['nigerian-news', 'nigeria', 'nigerian-politics', 'nigerian-business'] },
+    { title: 'World', href: '/world-news', cats: ['world', 'uk', 'usa', 'africa'] },
+    { title: 'Sports', href: '/sports', cats: ['sports', 'nigerian-sports'] },
+    { title: 'Business & Tech', href: '/business', cats: ['business', 'tech', 'crypto'] },
+    { title: 'Entertainment', href: '/entertainment', cats: ['entertainment', 'culture', 'nollywood'] },
+  ].map(s => ({ ...s, items: byCategory(s.cats) })).filter(s => s.items.length > 0);
+  const [density, setDensity] = useState<'list' | 'cards'>(() => {
+    try { return localStorage.getItem('realssa_density') === 'cards' ? 'cards' : 'list'; }
+    catch { return 'list'; }
+  });
+  const toggleDensity = () => {
+    setDensity(prev => {
+      const next = prev === 'list' ? 'cards' : 'list';
+      try { localStorage.setItem('realssa_density', next); } catch { /* private mode */ }
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (!heroArticle || loading) return;
@@ -401,6 +439,7 @@ const Index = () => {
 
       {/* News ticker sits right below header */}
       <NewsTicker />
+      <UtilityStrip />
 
       <SocialButtons />
 
@@ -424,7 +463,7 @@ const Index = () => {
                     <div className="absolute inset-x-0 bottom-0 p-3 sm:p-4">
                       <span className="mb-2 inline-flex rounded bg-amber-400 px-2 py-1 text-[9px] font-black uppercase tracking-wider text-black">{article.category || 'Top story'}</span>
                       <h2 className="line-clamp-3 text-xs font-extrabold leading-snug text-white sm:text-sm">{article.title}</h2>
-                      <p className="mt-2 text-[10px] font-semibold text-white/55">{index === 0 ? 'Developing story' : 'Latest update'}</p>
+                      <p className="mt-2 text-[10px] font-semibold text-white/55">{sourceLabel(article)}{ageLabel(article) ? ` · ${ageLabel(article)}` : ''}</p>
                     </div>
                   </a>
                 );
@@ -533,6 +572,60 @@ const Index = () => {
 
         {/* Responsive live video hub — available on mobile and desktop */}
         <HomepageVideoHub />
+
+        {/* ══ SECTIONS (not a river) + FOR YOU after two sections ══ */}
+        {!loading && homeSections.length > 0 && (
+          <section className="mx-auto max-w-screen-xl px-3 sm:px-4 py-6" aria-label="Sections">
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <h2 className="nr-section-title mb-0">Sections</h2>
+              <button
+                type="button"
+                onClick={toggleDensity}
+                className="shrink-0 rounded-lg border border-white/10 px-2.5 py-1.5 text-xs font-bold text-white/70 hover:bg-white/5"
+                aria-pressed={density === 'cards'}
+              >
+                {density === 'list' ? 'Cards view' : 'List view'}
+              </button>
+            </div>
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+              {homeSections.map((section, si) => (
+                <div key={section.title} className="min-w-0" onClick={() => trackModuleEvent("section", "click", { section: section.title })}>
+                  <div className="mb-3 flex items-center justify-between gap-3">
+                    <h3 className="text-sm font-extrabold uppercase tracking-wider text-white/85">{section.title}</h3>
+                    <a href={section.href} className="shrink-0 text-xs font-bold text-amber-400 hover:text-amber-300">See all <span aria-hidden>→</span></a>
+                  </div>
+                  {density === 'list' ? (
+                    <div className="divide-y divide-white/5">
+                      {section.items.slice(0, 4).map((a: any, i: number) => {
+                        const link = a.external_link || a.externalLink;
+                        const href = link ? `/read?url=${encodeURIComponent(link)}` : `/article/${a.id}`;
+                        const shown = i === 0 ? a : null;
+                        return (
+                          <a key={a.id} href={href} className="group block py-3">
+                            {shown?.image && (
+                              <img src={getImage(a) || ''} alt="" loading="lazy" className="mb-3 aspect-[2/1] w-full rounded-lg object-cover opacity-90" />
+                            )}
+                            <h4 className={`line-clamp-2 font-bold leading-snug text-white group-hover:text-amber-300 ${i === 0 ? 'text-base' : 'text-sm font-semibold'}`}>{a.title}</h4>
+                            {i === 0 && (a.excerpt || a.ai_summary) && (
+                              <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-white/55">{a.excerpt || a.ai_summary}</p>
+                            )}
+                          </a>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      {section.items.slice(0, 4).map((a: any) => (
+                        <NewsCard key={a.id} id={a.id} title={a.title} excerpt={a.excerpt || a.ai_summary || ''} category={a.category || 'general'} image={getImage(a)} readTime={a.readTime || a.read_time || '3 min read'} date={a.date || a.published_at || ''} externalLink={a.external_link || a.externalLink} storyHash={a.story_hash || a.storyHash} />
+                      ))}
+                    </div>
+                  )}
+                  {si === 1 && <ForYouRail />}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* ══ DISCOVER FEED + MOST READ SIDEBAR ══ */}
         <section className="px-3 sm:px-4 py-6 max-w-screen-xl mx-auto">

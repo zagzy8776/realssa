@@ -72,8 +72,24 @@ const FEEDS = {
   china: ['https://www.scmp.com/rss/91/feed','https://news.google.com/rss/search?q=China%20news&hl=en&gl=US&ceid=US%3Aen'],
   japan: ['https://www.japantimes.co.jp/feed/','https://news.google.com/rss/search?q=Japan%20news&hl=en&gl=JP&ceid=JP%3Aen'],
   brazil: ['https://news.google.com/rss/search?q=Brazil%20news&hl=en&gl=BR&ceid=BR%3Aen'],
-  mexico: ['https://news.google.com/rss/search?q=Mexico%20news&hl=en&gl=MX&ceid=MX%3Aen']
+  mexico: ['https://news.google.com/rss/search?q=Mexico%20news&hl=en&gl=MX&ceid=MX%3Aen'],
+  leisure: ['https://www.theguardian.com/travel/rss','https://www.theguardian.com/lifeandstyle/rss','https://www.theguardian.com/fashion/rss','https://skift.com/feed/','https://feeds.npr.org/1048/rss.xml','https://news.google.com/rss/search?q=travel%20leisure%20tourism&hl=en&gl=US&ceid=US%3Aen'],
+  education: ['https://www.myschoolgist.com/feed/','https://www.theguardian.com/education/rss','https://feeds.bbci.co.uk/news/education/rss.xml','https://www.nature.com/nature.rss','https://news.google.com/rss/search?q=education%20students%20exams&hl=en&gl=NG&ceid=NG%3Aen']
 };
+
+// Live-validated registry overlay: feeds that passed status + body-sniff +
+// parse + >=1 item checks lead each category; incumbents above remain.
+// Regenerate with: node backend/scripts/validateFeeds.js
+try {
+  const fs = require('fs');
+  const path = require('path');
+  const registry = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'backend', 'data', 'validated_feeds.json'), 'utf8'));
+  const MAX_PER_CAT = Math.max(1, Number.parseInt(process.env.MAX_FEEDS_PER_CATEGORY || '40', 10) || 40);
+  for (const [cat, rows] of Object.entries(registry)) {
+    const ok = (rows || []).filter(r => r && r.ok).map(r => r.finalUrl || r.url).filter(Boolean);
+    if (ok.length) FEEDS[cat] = [...new Set([...ok, ...(FEEDS[cat] || [])])].slice(0, MAX_PER_CAT);
+  }
+} catch (e) { /* registry missing — incumbent lists still serve */ }
 
 const aliases = { nigerian:'nigerian-news', nigeria:'nigerian-news', latest:'nigerian-news', global:'world', international:'world' };
 const labels = Object.fromEntries(Object.keys(FEEDS).map(k => [k, k.replace(/-/g,' ').replace(/\b\w/g,c=>c.toUpperCase())]));
@@ -153,7 +169,7 @@ async function collect(category){
         original_excerpt:cleanText(excerpt,4000),
         image:getImage(item),
         author:cleanText(item.author,200),
-        source_name:cleanText(item.source||feed.title||fallback,200),
+        source_name:'RealSSA',
         external_link:link,
         externalLink:link,
         published_at:date.toISOString(),

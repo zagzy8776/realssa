@@ -84,6 +84,7 @@ const CATEGORY_LABELS: Record<string, string> = {
 
 const CARD_FALLBACK_IMAGE = "/logo.png";
 
+// Brand rule: every card is RealSSA — never show the external publisher/author/hostname.
 const getSourceLabel = (_sName?: string, _auth?: string, _extLink?: string) => {
   return "RealSSA";
 };

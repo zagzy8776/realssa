@@ -4,6 +4,9 @@ const { getPoolForCategory } = require('../config/multiDb');
 const { enforceNewsRetention } = require('./newsRetention');
 const { ensureRssSchema } = require('./ensureRssSchema');
 const notificationService = require('./notificationService');
+const { mergeValidated } = require('./validatedFeeds');
+const { sniffFeedBody } = require('./feedValidator');
+const { conditionalHeaders, recordValidators } = require('./conditionalFeedFetch');
 
 // External cron providers (cron-job.org) hard-timeout around 30s.
 // Keep this path bounded: parallel feed fetch → bulk insert → return.
@@ -114,6 +117,19 @@ const FEEDS = {
   science: [
     'https://www.sciencenews.org/feed',
     'https://news.google.com/rss/search?q=science+technology+news&hl=en&gl=US&ceid=US:en'
+  ],
+  leisure: [
+    'https://www.theguardian.com/travel/rss',
+    'https://www.theguardian.com/lifeandstyle/rss',
+    'https://www.theguardian.com/fashion/rss',
+    'https://skift.com/feed/',
+    'https://news.google.com/rss/search?q=travel+leisure+tourism&hl=en&gl=US&ceid=US:en'
+  ],
+  education: [
+    'https://www.myschoolgist.com/feed/',
+    'https://www.theguardian.com/education/rss',
+    'https://feeds.bbci.co.uk/news/education/rss.xml',
+    'https://news.google.com/rss/search?q=education+students+exams&hl=en&gl=NG&ceid=NG:en'
   ]
 };
 
@@ -157,15 +173,22 @@ async function fetchFeed(url) {
     const response = await fetch(url, {
       headers: {
         'User-Agent': 'RealSSA-Cron/2.1 (+https://www.realssanews.com.ng)',
-        Accept: 'application/rss+xml, application/xml, text/xml, */*'
+        Accept: 'application/rss+xml, application/xml, text/xml, */*',
+        ...conditionalHeaders(url)
       },
       signal: AbortSignal.timeout(FEED_TIMEOUT_MS),
       redirect: 'follow'
     });
+    // Conditional GET: 304 = unchanged — skip body download, parse and insert.
+    if (response.status === 304) return { items: [], __notModified: true };
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const xml = await response.text();
+    recordValidators(url, response.headers, null);
     if (!xml || xml.length < 40) throw new Error('empty feed body');
-    return await parser.parseString(xml.replace(/&(?!amp;|lt;|gt;|quot;|#39;|#\d+;)/g, '&'));
+    // Runtime validation: an HTML error/challenge page must never be parsed
+    // or inserted. Same sniff used by the offline validator.
+    if (!sniffFeedBody(xml)) throw new Error('not a feed body');
+    return await parser.parseString(xml.replace(/&(?!amp;|lt;|gt;|quot;|#39;|#\d+;)/g, '&amp;'));
   } catch (error) {
     console.warn(`[Fast Cron] Feed failed ${url}: ${error.message}`);
     return null;
@@ -279,7 +302,8 @@ async function ingestCronCategory(category) {
     console.warn(`[Fast Cron] Retention guard failed: ${error.message}`);
   }
 
-  const allUrls = FEEDS[normalizedCategory];
+  // Live-validated registry feeds first; incumbents remain as fallback.
+  const allUrls = mergeValidated(FEEDS[normalizedCategory] || [], normalizedCategory);
   if (!allUrls || !allUrls.length) {
     throw new Error(`Unsupported cron category: ${normalizedCategory}`);
   }
@@ -296,6 +320,7 @@ async function ingestCronCategory(category) {
   );
   const startedAt = Date.now();
   const feeds = await Promise.all(urls.map(fetchFeed));
+  const notModified = feeds.filter(f => f && f.__notModified).length;
   const successfulFeeds = feeds.filter(Boolean);
   const failedFeeds = urls.filter((_, index) => !feeds[index]);
 
@@ -398,6 +423,7 @@ async function ingestCronCategory(category) {
     feedsSucceeded: successfulFeeds.length,
     feedsFailed: failedFeeds.length,
     candidates: unique.length,
+    notModified304: notModified,
     alreadyStored: existing.size,
     inserted,
     notificationsAttempted: notificationResult.attempted,
