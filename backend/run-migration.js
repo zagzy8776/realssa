@@ -55,7 +55,7 @@ async function main() {
 
   const pool = new Pool({
     connectionString: DATABASE_URL,
-    ssl: DATABASE_URL.includes('sslmode=require') || DATABASE_URL.includes('aivencloud')
+    ssl: DATABASE_URL.includes('sslmode=require') || DATABASE_URL.includes('neon.tech')
       ? { rejectUnauthorized: false }
       : undefined,
     max: 2,

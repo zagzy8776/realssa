@@ -12,7 +12,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "bump": "node bump_version.js",
-    "db:migrate": "node backend/migrate-aiven.cjs",
+    "db:migrate": "node backend/migrate-neon.cjs",
     "nf:status": "node northflank-status.cjs info",
     "nf:health": "node northflank-api-demo.cjs health",
     "nf:deploy": "node deploy-to-northflank.cjs",

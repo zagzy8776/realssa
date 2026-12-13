@@ -4,7 +4,7 @@
   "private": true,
   "type": "commonjs",
   "scripts": {
-    "db:migrate": "node migrate-aiven.cjs",
+    "db:migrate": "node migrate-neon.cjs",
     "worker": "node --max-old-space-size=450 worker.js",
     "dev": "vite",
     "build": "vite build",

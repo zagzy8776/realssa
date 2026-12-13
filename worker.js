@@ -31,8 +31,11 @@ function corsPreflight() {
 
 async function queryNeon(env, sql, params = []) {
   const { Pool } = require('pg');
+  const hyperdriveConnectionString = env.HYPERDRIVE?.connectionString;
+  const connectionString = hyperdriveConnectionString || env.HYPERDRIVE_DATABASE_URL || env.DATABASE_URL;
+  if (!connectionString) throw new Error('Neon database connection is not configured');
   const pool = new Pool({
-    connectionString: env.HYPERDRIVE_DATABASE_URL || env.DATABASE_URL,
+    connectionString,
     ssl: { rejectUnauthorized: false },
     connectionTimeoutMillis: 10000,
   });
@@ -75,7 +78,30 @@ async function handleArticles(env, url) {
     if (category) { sql += ` AND category = $${idx++}`; params.push(category); }
     sql += ` ORDER BY date DESC LIMIT $${idx++} OFFSET $${idx++}`;
     params.push(limit, offset);
-    const rows = await queryNeon(env, sql, params);
+    let rows = await queryNeon(env, sql, params);
+    if (rows.length === 0) {
+      const rssParams = [];
+      let rssSql = `SELECT 'rss-' || id AS id,
+          title,
+          COALESCE(ai_summary, original_excerpt) AS excerpt,
+          category,
+          image,
+          '5 min read' AS read_time,
+          source_name AS author,
+          published_at AS date,
+          created_at,
+          external_link AS external_link,
+          content_type AS content_type,
+          'published' AS status
+        FROM rss_articles`;
+      if (category) {
+        rssSql += ` WHERE category = $1`;
+        rssParams.push(category);
+      }
+      rssSql += ` ORDER BY published_at DESC LIMIT $${rssParams.length + 1} OFFSET $${rssParams.length + 2}`;
+      rssParams.push(limit, offset);
+      rows = await queryNeon(env, rssSql, rssParams);
+    }
     return json(200, { articles: rows, count: rows.length, limit, offset });
   } catch (e) { return json(500, { error: 'Failed to fetch articles', detail: e.message }); }
 }
@@ -129,9 +155,32 @@ async function handleLiveStreams(env) {
 async function handleCronRssIngestion(env) {
   console.log('[Cron] RSS ingestion starting...');
   try {
-    if (env.REALSSA_QUEUE) await env.REALSSA_QUEUE.send({ type: 'rss-ingest', timestamp: new Date().toISOString() });
-    console.log('[Cron] RSS ingestion enqueued');
+    const categories = ['nigerian-news', 'world', 'sports'];
+    if (env.REALSSA_QUEUE) {
+      for (const category of categories) {
+        await env.REALSSA_QUEUE.send({ type: 'rss-ingest', category, timestamp: new Date().toISOString() });
+      }
+      console.log('[Cron] Neon RSS ingestion jobs enqueued');
+    } else {
+      console.warn('[Cron] RSS queue is not configured');
+    }
   } catch (e) { console.error('[Cron] RSS ingestion failed:', e.message); }
+}
+
+async function handleEnqueueJob(env, request) {
+  if (!env.REALSSA_QUEUE) return json(503, { error: 'Queue is not configured' });
+  try {
+    const body = await request.json().catch(() => ({}));
+    const type = String(body.type || '').trim();
+    const category = String(body.category || '').trim().toLowerCase();
+    if (type !== 'rss-ingest' || !['nigerian-news', 'world', 'sports'].includes(category)) {
+      return json(400, { error: 'Only Nigerian, world, and sports RSS ingestion jobs are supported' });
+    }
+    await env.REALSSA_QUEUE.send({ type, category, timestamp: new Date().toISOString() });
+    return json(202, { ok: true, queued: true, type, category, database: 'neon' });
+  } catch (e) {
+    return json(500, { error: 'Failed to enqueue job', detail: e.message });
+  }
 }
 
 async function handleCronSportsRefresh(env) {
@@ -223,6 +272,19 @@ export default {
     for (const message of batch.messages) {
       try {
         console.log('[Queue] Processing:', message.body.type);
+        if (message.body.type === 'rss-ingest') {
+          const category = message.body.category;
+          const origin = env.API_ORIGIN || 'https://api.realssanews.com.ng';
+          const secret = env.CRON_SECRET;
+          if (!secret) throw new Error('CRON_SECRET is not configured');
+          const target = new URL('/api/cron/ingest', origin);
+          target.searchParams.set('category', category);
+          const response = await fetch(target, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${secret}` },
+          });
+          if (!response.ok) throw new Error(`Neon ingestion returned HTTP ${response.status}`);
+        }
         message.ack();
       } catch (e) {
         console.error('[Queue] Job failed:', e.message);

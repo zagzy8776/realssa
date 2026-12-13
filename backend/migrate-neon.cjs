@@ -7,7 +7,7 @@ const { Pool } = require('pg');
 const DATABASE_URL = process.env.DATABASE_URL;
 
 if (!DATABASE_URL) {
-  console.error('DATABASE_URL is required. Set it to the Aiven PostgreSQL connection string.');
+  console.error('DATABASE_URL is required. Set it to the Neon PostgreSQL connection string.');
   process.exit(1);
 }
 
@@ -23,7 +23,7 @@ async function main() {
     idleTimeoutMillis: 10000,
   });
 
-  pool.on('error', err => console.error(`[Aiven PostgreSQL] ${err.message}`));
+  pool.on('error', err => console.error(`[Neon PostgreSQL] ${err.message}`));
 
   try {
     const client = await pool.connect();
@@ -60,12 +60,12 @@ async function main() {
       }
 
       console.log('Database verification:', row);
-      console.log('Aiven PostgreSQL migration completed successfully.');
+      console.log('Neon PostgreSQL migration completed successfully.');
     } finally {
       client.release();
     }
   } catch (error) {
-    console.error('Aiven PostgreSQL migration failed:', error.message);
+    console.error('Neon PostgreSQL migration failed:', error.message);
     process.exitCode = 1;
   } finally {
     await pool.end();

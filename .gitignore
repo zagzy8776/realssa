@@ -42,6 +42,14 @@ bundle.zip
 realssa/
 
 # Database helper scripts and keystores
+backend/compare_schemas.js
+backend/fixed_migrate.js
+backend/full_migrate.js
+backend/full_migrate_direct.js
+backend/test_all_neon_credentials.js
+backend/test_db1.js
+backend/test_insert.js
+backend/test_scraper.js
 backend/check_*.js
 backend/clear_*.js
 backend/delete_*.mjs

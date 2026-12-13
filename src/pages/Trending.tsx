@@ -63,7 +63,7 @@ const Trending: React.FC = () => {
               : [];
       }
 
-      // /api/trending reads from article_entities in Aiven. If that table is
+      // /api/trending reads from article_entities in Neon. If that table is
       // empty (no entity extraction running), trending falls back to a diverse
       // mix of live RSS category feeds so it never duplicates the homepage.
       if (raw.length === 0) {

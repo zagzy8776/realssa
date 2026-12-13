@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
- * RealSSA — Aiven → Neon Migration
+ * RealSSA — historical PostgreSQL → Neon Migration
  * ==================================
  * 1. Creates schema on Neon
- * 2. Copies all data from Aiven to Neon
+ * 2. Copies historical data into Neon when a source backup is available
  *
  * Set env vars before running:
- *   SOURCE_DB_URL   = your Aiven connection string
+ *   SOURCE_DB_URL   = optional historical source connection string
  *   TARGET_DB_URL   = your Neon connection string (pooled mode)
  * Example:
  *   SOURCE_DB_URL=postgres://... TARGET_DB_URL=postgresql://... node backend/migrate-to-neon.cjs
@@ -29,13 +29,20 @@ async function createSchema(pool) {
   const sql = fs.readFileSync(path.join(__dirname, 'db_schema.sql'), 'utf8');
   const statements = sql.split(';').map(s => s.trim()).filter(s => s.length > 0);
   for (const stmt of statements) {
-    if (stmt.includes('rss_articles')) continue;
     try { await pool.query(stmt); }
     catch (e) {
-      if (!e.message.includes('already exists') && !e.message.includes('duplicate'))
-        console.warn('  Skipped:', e.message.substring(0, 80));
+      if (e.message.includes('already exists') || e.message.includes('duplicate')) continue;
+      // db_schema.sql contains legacy follow-up statements that may depend on
+      // optional tables. Keep schema creation useful, but never silently skip
+      // the core RSS table definition.
+      if (/CREATE TABLE IF NOT EXISTS rss_articles/i.test(stmt)) {
+        throw new Error(`Core rss_articles schema failed: ${e.message}`);
+      }
+      console.warn('  Skipped optional statement:', e.message.substring(0, 120));
     }
   }
+  const result = await pool.query("SELECT to_regclass('public.rss_articles') AS table_name");
+  if (!result.rows[0]?.table_name) throw new Error('Core rss_articles table was not created');
   console.log('  Schema created');
 }
 
@@ -71,29 +78,36 @@ async function copyTable(source, target, table) {
 }
 
 async function main() {
-  console.log('Connecting to source (Aiven)...');
+  console.log('Connecting to optional historical source...');
   const source = new Pool({ connectionString: SOURCE_DB_URL, ssl: { rejectUnauthorized: false }, connectionTimeoutMillis: 30000 });
   console.log('Connecting to target (Neon)...');
   const target = new Pool({ connectionString: TARGET_DB_URL, ssl: { rejectUnauthorized: false }, connectionTimeoutMillis: 30000 });
   try {
-    try { await source.query('SELECT 1'); console.log('  Aiven connected'); }
-    catch (e) { console.log('  Aiven DOWN:', e.message.substring(0, 80)); }
+    try {
+      await source.query('SELECT 1');
+      console.log('  Historical source connected');
+    } catch (e) {
+      throw new Error(`Historical source is unavailable; migration cannot copy data: ${e.message}`);
+    }
 
     await createSchema(target);
 
-    try {
-      const tables = await listTables(source);
-      console.log('Found ' + tables.length + ' tables: ' + tables.join(', '));
-      for (const table of tables) { await copyTable(source, target, table); }
-      console.log('Verification:');
-      for (const table of tables) {
-        const [s, t] = await Promise.all([
-          source.query('SELECT COUNT(*) FROM ' + table),
-          target.query('SELECT COUNT(*) FROM ' + table)
-        ]);
-        console.log('   ' + table + ': source=' + s.rows[0].count + ', target=' + t.rows[0].count);
+    const tables = await listTables(source);
+    console.log('Found ' + tables.length + ' tables: ' + tables.join(', '));
+    for (const table of tables) { await copyTable(source, target, table); }
+    console.log('Verification:');
+    for (const table of tables) {
+      const [s, t] = await Promise.all([
+        source.query('SELECT COUNT(*) FROM ' + table),
+        target.query('SELECT COUNT(*) FROM ' + table)
+      ]);
+      const sourceCount = Number(s.rows[0].count);
+      const targetCount = Number(t.rows[0].count);
+      console.log('   ' + table + ': source=' + sourceCount + ', target=' + targetCount);
+      if (targetCount < sourceCount) {
+        throw new Error(`Verification failed for ${table}: target has ${targetCount}, source has ${sourceCount}`);
       }
-    } catch (e) { console.log('  Data copy error:', e.message.substring(0, 80)); }
+    }
 
     console.log('Migration complete!');
   } catch (err) {

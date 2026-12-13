@@ -9,7 +9,7 @@ const {
 const { conditionalHeaders, recordValidators, cachedBody } = require('../backend/services/conditionalFeedFetch');
 
 // Resilient homepage read path. It does not depend on PostgreSQL being populated.
-// Aiven remains the persistence/analytics store, while this endpoint can always
+// Neon remains the persistence/analytics store, while this endpoint can always
 // assemble a fresh homepage from the public RSS network.
 const FEEDS = {
   'nigerian-news': [

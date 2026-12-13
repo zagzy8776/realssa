@@ -44,14 +44,25 @@
   // ──────────────────────────────────────────────────────────────────────
   // Queues — background jobs: RSS ingestion, notifications, push, crawler
   // ──────────────────────────────────────────────────────────────────────
-  "queues": [
-    {
-      "binding": "REALSSA_QUEUE",
-      "queue": "realssa-jobs",
-      "max_batch_size": 10,
-      "max_batch_timeout": 5
-    }
-  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "REALSSA_QUEUE",
+        "queue": "realssa-ingest",
+        "max_batch_size": 10,
+        "max_batch_timeout": 5
+      }
+    ],
+    "consumers": [
+      {
+        "queue": "realssa-ingest",
+        "max_batch_size": 10,
+        "max_batch_timeout": 5,
+        "max_retries": 5,
+        "dead_letter_queue": "realssa-ingest-dlq"
+      }
+    ]
+  },
 
   // ──────────────────────────────────────────────────────────────────────
   // Assets — SPA static files served from Cloudflare edge

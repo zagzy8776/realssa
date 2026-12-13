@@ -1239,6 +1239,42 @@ app.get('/api/articles', async (req, res) => {
       }
     }
 
+    // The fresh Neon database may have no persisted rss_articles yet while the
+    // public RSS read endpoint is still able to serve current stories. Keep the
+    // homepage useful during that bootstrap window instead of returning only
+    // the static welcome article.
+    if (rssArticles.length === 0) {
+      try {
+        const liveNewsHandler = require('../api/news.js');
+        const liveResponse = {
+          statusCode: 200,
+          headers: {},
+          setHeader(name, value) { this.headers[name] = value; },
+          status(code) { this.statusCode = code; return this; },
+          json(payload) { this.payload = payload; return this; }
+        };
+        await liveNewsHandler({
+          method: 'GET',
+          url: '/api/news/latest?limit=' + limit,
+          query: { limit: String(limit) }
+        }, liveResponse);
+        const liveArticles = Array.isArray(liveResponse.payload)
+          ? liveResponse.payload
+          : (liveResponse.payload?.articles || []);
+        rssArticles = liveArticles.map(article => ({
+          ...article,
+          source: article.source || 'rss-live',
+          status: 'published',
+          contentType: article.contentType || article.content_type || 'article',
+          readTime: article.readTime || article.read_time || '5 min read',
+          externalLink: article.externalLink || article.external_link || article.link,
+          date: article.date || article.published_at
+        }));
+      } catch (liveError) {
+        console.warn('[Articles] Live RSS fallback failed:', liveError.message);
+      }
+    }
+
     // Combine and return
     const allArticles = [...jsonArticles, ...rssArticles];
     await enrichArticlesWithReactions(allArticles, deviceId);
@@ -3525,7 +3561,7 @@ app.get('/api/feed/foryou', async (req, res) => {
       params
     );
 
-    const articles = rows.rows.map(r => ({
+    let articles = rows.rows.map(r => ({
       id: r.id,
       title: r.title,
       excerpt: r.excerpt,
@@ -3538,6 +3574,36 @@ app.get('/api/feed/foryou', async (req, res) => {
       readTime: r.read_time,
       source: 'rss'
     }));
+
+    // Neon can be connected while the persistence table is still empty during
+    // initial deployment. Reuse the public RSS reader instead of returning an
+    // empty personalized feed to the homepage.
+    if (articles.length === 0) {
+      try {
+        const liveNewsHandler = require('../api/news.js');
+        const liveResponse = {
+          statusCode: 200,
+          headers: {},
+          setHeader(name, value) { this.headers[name] = value; },
+          status(code) { this.statusCode = code; return this; },
+          json(payload) { this.payload = payload; return this; }
+        };
+        await liveNewsHandler({ method: 'GET', url: `/api/news/latest?limit=${limit}`, query: { limit: String(limit) } }, liveResponse);
+        const liveRows = Array.isArray(liveResponse.payload)
+          ? liveResponse.payload
+          : (liveResponse.payload?.articles || []);
+        articles = liveRows.map(article => ({
+          ...article,
+          id: article.id,
+          externalLink: article.externalLink || article.external_link || article.link,
+          date: article.date || article.published_at,
+          readTime: article.readTime || article.read_time || '5 min read',
+          source: article.source || 'rss-live'
+        }));
+      } catch (liveError) {
+        console.warn('[For You] Live RSS fallback failed:', liveError.message);
+      }
+    }
 
     // nextCursor = published_at of the last article returned
     const nextCursor = articles.length === limit
@@ -7287,7 +7353,38 @@ app.get('/api/stories/grouped', async (req, res) => {
     }
 
     const result = await pool.query("SELECT 'rss-' || id AS id, title, COALESCE(ai_summary, original_excerpt) AS excerpt, category, image, source_name AS author, external_link, published_at AS date FROM rss_articles WHERE image IS NOT NULL AND image != '' AND published_at > NOW() - INTERVAL '72 hours' ORDER BY published_at DESC LIMIT 200");
-    const articles = result.rows;
+    let articles = result.rows;
+
+    if (articles.length === 0) {
+      try {
+        const liveNewsHandler = require('../api/news.js');
+        const liveResponse = {
+          statusCode: 200,
+          headers: {},
+          setHeader(name, value) { this.headers[name] = value; },
+          status(code) { this.statusCode = code; return this; },
+          json(payload) { this.payload = payload; return this; }
+        };
+        await liveNewsHandler({ method: 'GET', url: '/api/news/latest?limit=120', query: { limit: '120' } }, liveResponse);
+        const liveRows = Array.isArray(liveResponse.payload)
+          ? liveResponse.payload
+          : (liveResponse.payload?.articles || []);
+        articles = liveRows
+          .filter(article => article.image)
+          .map(article => ({
+            id: article.id,
+            title: article.title,
+            excerpt: article.excerpt || article.description || '',
+            category: article.category,
+            image: article.image,
+            author: article.author || article.source_name,
+            external_link: article.externalLink || article.external_link || article.link,
+            date: article.date || article.published_at
+          }));
+      } catch (liveError) {
+        console.warn('[Stories] Live RSS fallback failed:', liveError.message);
+      }
+    }
 
     const groups = [];
     const used = new Set();

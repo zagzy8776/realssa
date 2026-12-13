@@ -30,7 +30,7 @@ const AI_DB_CONFIG = {
   categories: ['ai-models', 'embeddings', 'entities', 'memory']
 };
 
-// SSL is required by Neon/Aiven in production, but a plain local/staging
+// SSL is required by Neon in production, but a plain local/staging
 // Postgres (no SSL support) rejects the handshake outright — verified by the
 // Docker staging test ("The server does not support SSL connections"). Skip
 // SSL only for explicit sslmode=disable or loopback hosts; every remote host
