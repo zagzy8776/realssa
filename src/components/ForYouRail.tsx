@@ -46,7 +46,7 @@ export default function ForYouRail({ excludeIds = [] }: ForYouRailProps) {
       } catch { /* band hidden on failure */ }
     })();
     return () => { cancelled = true; };
-  }, []);
+  }, [excludeIds]); // Updated: dependency on excludeIds so the request auto-updates when exclusions change
 
   if (!articles.length) return null;
 

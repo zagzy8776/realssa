@@ -31,6 +31,40 @@ function tokenOverlap(a, b) {
   return shared / Math.max(1, Math.min(left.size, right.size));
 }
 
+// New: enhanced overlap that weights entity matches higher
+function extractEntityTokens(value) {
+  const text = String(value || '').toLowerCase();
+  const patterns = [
+    /\\b[A-Z][a-z]+(?:\\s+[A-Z][a-z]+)*\\b/g,
+    /\\b(?:BBC|CNN|Reuters|AP|Al Jazeera)\\b/g,
+    /\\b(?:Nigeria|Ghana|USA|UK|South Africa|Kenya)\\b/g,
+    /\\b\\d{1,2}(?:st|nd|rd|th)?(?:\\s+of|\\s+)?(?:January|February|March|April|May|June|July|August|September|October|November|December)\\b/gi,
+  ];
+  const tokens = new Set();
+  for (const pattern of patterns) {
+    const matches = text.match(pattern) || [];
+    for (const m of matches) {
+      tokens.add(m.toLowerCase());
+    }
+  }
+  for (const token of text.split(/[^a-z0-9]/i).filter(t => t.length > 3)) {
+    tokens.add(token.toLowerCase());
+  }
+  return tokens;
+}
+
+function enhancedTokenOverlap(a, b) {
+  const base = tokenOverlap(a, b);
+  const entitiesA = extractEntityTokens(a);
+  const entitiesB = extractEntityTokens(b);
+  let entityShared = 0;
+  for (const token of entitiesA) if (entitiesB.has(token)) entityShared += 1;
+  const entityBoost = entitiesA.size > 0 && entitiesB.size > 0
+    ? Math.min(0.3, entityShared / Math.max(1, Math.min(entitiesA.size, entitiesB.size)) * 0.3)
+    : 0;
+  return Math.min(1, base + entityBoost);
+}
+
 function scoreMomentum(item, now = Date.now()) {
   const published = Date.parse(item.published_at || item.date || '') || now;
   const ageHours = Math.max(0, (now - published) / 3600000);
@@ -44,7 +78,7 @@ function scoreMomentum(item, now = Date.now()) {
 function rankTrending(items, now = Date.now()) {
   const clusters = [];
   for (const item of items) {
-    const matching = clusters.find(cluster => tokenOverlap(cluster.title, item.title) >= 0.65);
+    const matching = clusters.find(cluster => enhancedTokenOverlap(cluster.title, item.title) >= 0.55);
     if (matching) {
       matching.items.push(item);
       matching.regions.add(item.country || item.geo || 'unknown');
