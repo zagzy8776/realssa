@@ -91,7 +91,7 @@ const ReaderMode = () => {
 
         const data = await response.json();
         
-        const ready = data.contentKind === "summary" && Boolean(data.content);
+        const ready = (data.contentKind === "summary" || data.contentKind === "quick-summary") && Boolean(data.content);
         const resolved: ExtractedArticle = {
           articleId: data.articleId || articleId,
           title: data.title || fallbackTitle || "Article",
@@ -105,7 +105,7 @@ const ReaderMode = () => {
           lang: data.lang || "en",
           publishedTime: data.publishedTime || "",
           image: data.image || fallbackImage || null,
-          contentKind: ready ? "summary" : "unavailable",
+          contentKind: ready ? (data.contentKind || "summary") : "unavailable",
           partial: data.partial || !data.content,
         };
 
@@ -234,13 +234,18 @@ const ReaderMode = () => {
           </div>
         )}
 
-        <h2 className="mb-3 text-lg font-semibold">RealSSA summary</h2>
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <h2 className="text-lg font-semibold">RealSSA summary</h2>
+          {article.contentKind === 'quick-summary' && (
+            <span className="text-[11px] font-semibold text-muted-foreground">Quick read · improving in background</span>
+          )}
+        </div>
         <div
           className="prose prose-lg dark:prose-invert max-w-none prose-headings:font-display prose-a:text-primary mb-12"
           dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(article.content || '') }}
         />
 
-        {article.contentKind !== 'summary' && <div className="mb-8" role="status">
+        {article.contentKind === 'unavailable' && <div className="mb-8 rounded-xl border border-amber-500/20 bg-amber-500/5 p-4" role="status">
           <p>The RealSSA summary is unavailable right now.</p>
           <button className="py-3 font-semibold text-primary" onClick={() => setAttempt(n => n + 1)}>Try again</button>
         </div>}

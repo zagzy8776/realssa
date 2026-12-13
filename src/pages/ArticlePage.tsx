@@ -220,7 +220,7 @@ const ArticlePage = () => {
       if (!response.ok) throw new Error('Reader unavailable');
       const data = await response.json();
       if (!controller.signal.aborted) {
-        if (data.contentKind === 'summary' && data.content) setReaderContent(data.content);
+        if ((data.contentKind === 'summary' || data.contentKind === 'quick-summary') && data.content) setReaderContent(data.content);
         else setParseError(true);
       }
     }).catch(() => {

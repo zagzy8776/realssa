@@ -370,6 +370,11 @@ const Index = () => {
     article.id !== heroArticle?.id && article.image && !/(placeholder|logo|icon|favicon)/i.test(article.image)
   ).slice(0, 2);
   const topStories = allArticles.filter((article: any) => article.id !== heroArticle?.id).slice(0, 3);
+  const homepagePriorityIds = [
+    heroArticle?.id,
+    ...leadSideStories.map((article: any) => article.id),
+    ...topStories.map((article: any) => article.id),
+  ].filter(Boolean) as string[];
 
   // Sectioned homepage (not a river): one lead + three text rows per section.
   const byCategory = (cats: string[]) =>
@@ -620,7 +625,7 @@ const Index = () => {
                       ))}
                     </div>
                   )}
-                  {si === 1 && <ForYouRail />}
+                  {si === 1 && <ForYouRail excludeIds={homepagePriorityIds} />}
                 </div>
               ))}
             </div>

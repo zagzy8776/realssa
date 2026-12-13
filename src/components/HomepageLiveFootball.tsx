@@ -61,13 +61,14 @@ export default function HomepageLiveFootball() {
               key={match.id}
               to={`/cinema?match=${encodeURIComponent(match.id)}`}
               state={{ sportsMatch: handoff }}
-              className="group w-[min(84vw,340px)] shrink-0 snap-start rounded-2xl border border-border bg-card p-4 transition duration-200 hover:-translate-y-0.5 hover:border-primary/50 hover:shadow-lg"
+              className="group relative w-[min(78vw,300px)] shrink-0 snap-start overflow-hidden rounded-2xl border border-border bg-card p-4 transition duration-200 hover:-translate-y-0.5 hover:border-primary/50 hover:shadow-lg"
             >
-              <div className="mb-4 flex items-center justify-between gap-2">
+              <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-red-500/10 via-transparent to-primary/10" />
+              <div className="relative mb-4 flex items-center justify-between gap-2">
                 <span className="truncate text-[10px] font-bold uppercase tracking-[0.13em] text-muted-foreground">{match.league || match.sport || 'Football'}</span>
                 <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-red-500/10 px-2 py-1 text-[9px] font-extrabold uppercase text-red-500"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-500" />{match.liveDetail || 'Live'}</span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="relative flex items-center gap-2">
                 <div className="flex min-w-0 flex-1 flex-col items-center gap-2 text-center">
                   {match.homeCrest ? <img src={match.homeCrest} alt="" className="h-9 w-9 object-contain" loading="lazy" /> : <Trophy className="h-8 w-8 text-muted-foreground" />}
                   <span className="line-clamp-2 text-xs font-bold">{match.home || 'Home'}</span>
@@ -81,7 +82,7 @@ export default function HomepageLiveFootball() {
                   <span className="line-clamp-2 text-xs font-bold">{match.away || 'Away'}</span>
                 </div>
               </div>
-              <div className="mt-4 flex items-center justify-between border-t border-border pt-3">
+              <div className="relative mt-4 flex items-center justify-between border-t border-border pt-3">
                 <span className="inline-flex items-center gap-1.5 text-[10px] text-muted-foreground"><Activity className="h-3 w-3" /> Match centre</span>
                 <span className={`inline-flex items-center gap-1.5 text-[11px] font-extrabold ${playable ? 'text-primary' : 'text-muted-foreground'}`}>{playable ? <><PlayCircle className="h-4 w-4" /> Watch</> : 'Follow match'}</span>
               </div>

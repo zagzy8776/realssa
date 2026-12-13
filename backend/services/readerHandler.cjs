@@ -45,6 +45,18 @@ module.exports = async function handler(req, res) {
     if (payload.contentKind === 'summary') {
       return sendJson(res, 200, { ...payload, excerpt: payload.textContent.slice(0, 240), byline: 'RealSSA' });
     }
+    // Never discard useful publisher/RSS text. The client can render this as a
+    // clearly labelled quick summary while a later retry or background job
+    // produces the fully rewritten RealSSA report.
+    if (payload.content && payload.textContent) {
+      return sendJson(res, 200, {
+        ...payload,
+        contentKind: 'quick-summary',
+        summaryPending: true,
+        byline: 'RealSSA quick summary',
+        retryable: true,
+      });
+    }
     return sendJson(res, 200, {
       contentKind: 'unavailable', title: payload.title, image: payload.image,
       articleId: payload.articleId, siteName: payload.siteName, retryable: true,
@@ -152,7 +164,8 @@ module.exports = async function handler(req, res) {
     return sendArticle({
       articleId: saved?.id ? `rss-${saved.id}` : sourceThread,
       title: article.title || fallbackTitle || target.hostname,
-      contentKind: generated ? 'summary' : 'source-preview',
+      contentKind: generated ? 'summary' : (body.mode === 'summary' ? 'quick-summary' : 'source-preview'),
+      summaryPending: body.mode === 'summary' && !generated,
       content: text.split(/\n\s*\n/).map(p => `<p>${escapeHtml(p)}</p>`).join(''),
       textContent: text,
       length: text.length,

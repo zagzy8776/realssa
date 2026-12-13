@@ -21,14 +21,19 @@ type Article = {
   external_link?: string;
 };
 
-export default function ForYouRail() {
+type ForYouRailProps = { excludeIds?: string[] };
+
+export default function ForYouRail({ excludeIds = [] }: ForYouRailProps) {
   const [articles, setArticles] = useState<Article[]>([]);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch(apiUrl("/api/feed/foryou?limit=12&candidates=1"), {
+        const exclude = excludeIds.filter(Boolean).slice(0, 80).join(',');
+        const query = new URLSearchParams({ limit: '30', candidates: '1' });
+        if (exclude) query.set('exclude', exclude);
+        const res = await fetch(apiUrl(`/api/feed/foryou?${query.toString()}`), {
           signal: AbortSignal.timeout(6000),
         });
         if (!res.ok) return;
@@ -66,18 +71,18 @@ export default function ForYouRail() {
             <Link
               key={a.id}
               to={href}
-              className="group w-[min(78vw,300px)] shrink-0 snap-start overflow-hidden rounded-xl border border-white/10 bg-[#15151d]"
+              className="group relative w-[min(78vw,300px)] shrink-0 snap-start overflow-hidden rounded-2xl border border-white/10 bg-[#15151d] shadow-lg shadow-black/20"
             >
               {a.image ? (
-                <img src={a.image} alt="" loading="lazy" className="aspect-[2/1] w-full object-cover opacity-90 transition group-hover:opacity-100" />
-              ) : null}
-              <div className="p-3">
+                <img src={a.image} alt="" loading="lazy" className="aspect-[2/1] w-full object-cover opacity-90 transition duration-500 group-hover:scale-105 group-hover:opacity-100" />
+              ) : <div className="aspect-[2/1] w-full bg-gradient-to-br from-amber-500/20 to-slate-900" />}
+              <div className="absolute inset-0 bg-gradient-to-t from-black via-black/30 to-transparent" />
+              <div className="absolute inset-x-0 bottom-0 p-3">
+                <p className="mb-1 text-[10px] font-extrabold uppercase tracking-wider text-amber-300">{a.category || 'News'}</p>
                 <h3 className="line-clamp-3 text-sm font-bold leading-snug text-white group-hover:text-amber-300">{a.title}</h3>
-                {when && (
-                  <p className="mt-2 text-[10px] font-semibold text-white/45">
-                    {new Date(when).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}
-                  </p>
-                )}
+                <p className="mt-2 line-clamp-1 text-[10px] font-semibold text-white/60">
+                  RealSSA{when ? ` · ${new Date(when).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}` : ''}
+                </p>
               </div>
             </Link>
           );
