@@ -3,6 +3,59 @@
   "name": "realssa",
   "main": "./worker.js",
   "compatibility_date": "2026-12-11",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true
+  },
+
+  // ──────────────────────────────────────────────────────────────────────
+  // Hyperdrive — connection pooling between Cloudflare Workers and Neon
+  // Workers use Hyperdrive to reach Neon without exhausting Postgres connections
+  // ──────────────────────────────────────────────────────────────────────
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "realssa-neon-hyperdrive"
+    }
+  ],
+
+  // ──────────────────────────────────────────────────────────────────────
+  // R2 — object storage for article images, video thumbnails, media assets
+  // ──────────────────────────────────────────────────────────────────────
+  "r2_buckets": [
+    {
+      "binding": "REALSSA_R2",
+      "bucket_name": "realssa-media",
+      "preview_bucket_name": "realssa-media-preview"
+    }
+  ],
+
+  // ──────────────────────────────────────────────────────────────────────
+  // KV — fast-changing config, feature flags, live channel status cache
+  // ──────────────────────────────────────────────────────────────────────
+  "kv_namespaces": [
+    {
+      "binding": "REALSSA_KV",
+      "id": "realssa-kv-namespace",
+      "preview_id": "realssa-kv-namespace-preview"
+    }
+  ],
+
+  // ──────────────────────────────────────────────────────────────────────
+  // Queues — background jobs: RSS ingestion, notifications, push, crawler
+  // ──────────────────────────────────────────────────────────────────────
+  "queues": [
+    {
+      "binding": "REALSSA_QUEUE",
+      "queue": "realssa-jobs",
+      "max_batch_size": 10,
+      "max_batch_timeout": 5
+    }
+  ],
+
+  // ──────────────────────────────────────────────────────────────────────
+  // Assets — SPA static files served from Cloudflare edge
+  // ──────────────────────────────────────────────────────────────────────
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
@@ -18,4 +71,21 @@
       "/cinema-sitemap.xml"
     ]
   },
+
+  // ──────────────────────────────────────────────────────────────────────
+  // Cron triggers — scheduled jobs on Cloudflare edge
+  // ──────────────────────────────────────────────────────────────────────
+  "triggers": {
+    "crons": [
+      "*/15 * * * *",   // RSS ingestion every 15 min
+      "*/30 * * * *",   // Sports scores refresh every 30 min
+      "0 */6 * * *",    // Live channel status check every 6 hours
+      "0 3 * * *"       // Daily cleanup at 3 AM UTC
+    ]
+  },
+
+  // ──────────────────────────────────────────────────────────────────────
+  // Node.js compatibility for existing npm packages
+  // ──────────────────────────────────────────────────────────────────────
+  "node_compat": true
 }

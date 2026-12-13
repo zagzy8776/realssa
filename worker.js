@@ -1,124 +1,233 @@
 /**
- * Cloudflare Worker: static SPA + API proxy.
- *
- * Primary API is Northflank. Custom domain is a fallback only.
- * A failed upstream must not surface Cloudflare's opaque 400 HTML page
- * to the browser — return clear JSON so the UI can recover.
+ * RealSSA Cloudflare Worker — Edge API + SPA
+ * ==========================================
+ * Two-platform architecture:
+ *   • Neon PostgreSQL (via Hyperdrive) — permanent relational data
+ *   • Cloudflare Workers/R2/KV/Queues — edge delivery, media, caching, background jobs
  */
-const API_ORIGINS = [
-  "https://p01--realssa--nyh9rdsyb7yb.code.run",
-  "https://api.realssanews.com.ng",
-];
 
-const DYNAMIC_PATHS = [
-  "/sitemap.xml",
-  "/news-sitemap.xml",
-  "/pages-sitemap.xml",
-  "/locations-sitemap.xml",
-  "/areas-sitemap.xml",
-  "/cinema-sitemap.xml",
-];
-
-const UPSTREAM_TIMEOUT_MS = 12000;
-
-function isBackendPath(pathname) {
-  return (
-    pathname.startsWith("/api/") ||
-    pathname === "/rss.xml" ||
-    pathname.startsWith("/rss/") ||
-    DYNAMIC_PATHS.includes(pathname)
-  );
-}
-
-async function proxyToOrigin(origin, request, url) {
-  const target = new URL(url.pathname + url.search, origin);
-  const headers = new Headers(request.headers);
-  headers.delete("host");
-  headers.set("x-forwarded-host", url.host);
-  headers.set("x-forwarded-proto", url.protocol.replace(":", ""));
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
-  try {
-    return await fetch(
-      new Request(target.toString(), {
-        method: request.method,
-        headers,
-        body: request.method !== "GET" && request.method !== "HEAD" ? request.body : undefined,
-        redirect: "follow",
-        signal: controller.signal,
-      })
-    );
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-function jsonResponse(status, payload) {
+function json(status, payload, extraHeaders = {}) {
   return new Response(JSON.stringify(payload), {
     status,
     headers: {
-      "content-type": "application/json; charset=utf-8",
-      "cache-control": "no-store",
+      'content-type': 'application/json; charset=utf-8',
+      'access-control-allow-origin': '*',
+      ...extraHeaders,
     },
   });
 }
 
+function corsPreflight() {
+  return new Response(null, {
+    status: 204,
+    headers: {
+      'access-control-allow-origin': '*',
+      'access-control-allow-methods': 'GET, POST, OPTIONS',
+      'access-control-allow-headers': 'Content-Type, Authorization',
+      'access-control-max-age': '86400',
+    },
+  });
+}
+
+async function queryNeon(env, sql, params = []) {
+  const { Pool } = require('pg');
+  const pool = new Pool({
+    connectionString: env.HYPERDRIVE_DATABASE_URL || env.DATABASE_URL,
+    ssl: { rejectUnauthorized: false },
+    connectionTimeoutMillis: 10000,
+  });
+  try {
+    const result = await pool.query(sql, params);
+    return result.rows;
+  } finally {
+    await pool.end();
+  }
+}
+
+async function handleHealth(env) {
+  let dbStatus = 'unknown';
+  try {
+    const rows = await queryNeon(env, 'SELECT NOW() as now');
+    dbStatus = rows.length > 0 ? 'connected' : 'error';
+  } catch (e) {
+    dbStatus = `error: ${e.message}`;
+  }
+  return json(200, {
+    status: 'ok', timestamp: new Date().toISOString(),
+    services: {
+      database: dbStatus,
+      neon_via_hyperdrive: dbStatus === 'connected' ? 'connected' : 'disconnected',
+      kv: env.REALSSA_KV ? 'configured' : 'missing',
+      r2: env.REALSSA_R2 ? 'configured' : 'missing',
+      queues: env.REALSSA_QUEUE ? 'configured' : 'missing',
+    },
+  });
+}
+
+async function handleArticles(env, url) {
+  try {
+    const limit = Math.min(parseInt(url.searchParams.get('limit') || '20', 10), 100);
+    const offset = parseInt(url.searchParams.get('offset') || '0', 10);
+    const category = url.searchParams.get('category') || null;
+    let sql = `SELECT id, title, excerpt, category, image, read_time, author, date, created_at
+      FROM articles WHERE status = 'published'`;
+    const params = []; let idx = 1;
+    if (category) { sql += ` AND category = $${idx++}`; params.push(category); }
+    sql += ` ORDER BY date DESC LIMIT $${idx++} OFFSET $${idx++}`;
+    params.push(limit, offset);
+    const rows = await queryNeon(env, sql, params);
+    return json(200, { articles: rows, count: rows.length, limit, offset });
+  } catch (e) { return json(500, { error: 'Failed to fetch articles', detail: e.message }); }
+}
+
+async function handleArticleById(env, id) {
+  try {
+    const rows = await queryNeon(env, `SELECT * FROM articles WHERE id = $1`, [parseInt(id, 10)]);
+    if (rows.length === 0) return json(404, { error: 'Article not found' });
+    return json(200, rows[0]);
+  } catch (e) { return json(500, { error: 'Failed to fetch article', detail: e.message }); }
+}
+
+async function handleSports(env, url) {
+  try {
+    const mode = url.searchParams.get('mode') || 'all';
+    if (env.REALSSA_KV) {
+      const cached = await env.REALSSA_KV.get(`sports:${mode}`, { type: 'json' });
+      if (cached) return json(200, { matches: cached, source: 'kv-cache' });
+    }
+    let sql = `SELECT match_id as id, competition as league, home_team as home, away_team as away,
+      home_score, away_score, status, match_minute as minute, kickoff_at, updated_at
+      FROM live_matches`;
+    const params = [];
+    if (mode === 'live') sql += " WHERE status = 'live'";
+    else if (mode === 'finished') sql += " WHERE status = 'finished'";
+    else if (mode === 'scheduled') sql += " WHERE status = 'scheduled'";
+    sql += ' ORDER BY updated_at DESC LIMIT 100';
+    const rows = await queryNeon(env, sql, params);
+    if (env.REALSSA_KV) await env.REALSSA_KV.put(`sports:${mode}`, JSON.stringify(rows), { expirationTtl: 120 });
+    return json(200, { matches: rows, count: rows.length, source: 'neon' });
+  } catch (e) { return json(500, { error: 'Failed to fetch sports', detail: e.message }); }
+}
+
+async function handleLiveChannels(env) {
+  try {
+    if (env.REALSSA_KV) {
+      const cached = await env.REALSSA_KV.get('live:youtube:channels:v1', { type: 'json' });
+      if (cached) return json(200, cached);
+    }
+    return json(200, []);
+  } catch (e) { return json(500, { error: 'Failed to fetch live channels', detail: e.message }); }
+}
+
+async function handleLiveStreams(env) {
+  try {
+    const rows = await queryNeon(env, `SELECT * FROM live_streams WHERE is_live = true ORDER BY created_at DESC LIMIT 20`);
+    return json(200, rows);
+  } catch (e) { return json(200, []); }
+}
+
+async function handleCronRssIngestion(env) {
+  console.log('[Cron] RSS ingestion starting...');
+  try {
+    if (env.REALSSA_QUEUE) await env.REALSSA_QUEUE.send({ type: 'rss-ingest', timestamp: new Date().toISOString() });
+    console.log('[Cron] RSS ingestion enqueued');
+  } catch (e) { console.error('[Cron] RSS ingestion failed:', e.message); }
+}
+
+async function handleCronSportsRefresh(env) {
+  console.log('[Cron] Sports refresh starting...');
+  try {
+    if (env.REALSSA_KV) {
+      await env.REALSSA_KV.delete('sports:all');
+      await env.REALSSA_KV.delete('sports:live');
+      await env.REALSSA_KV.delete('sports:finished');
+      await env.REALSSA_KV.delete('sports:scheduled');
+    }
+    console.log('[Cron] Sports cache invalidated');
+  } catch (e) { console.error('[Cron] Sports refresh failed:', e.message); }
+}
+
+async function handleCronLiveChannelCheck(env) {
+  console.log('[Cron] Live channel check starting...');
+  try {
+    if (env.REALSSA_KV) await env.REALSSA_KV.delete('live:youtube:channels:v1');
+    console.log('[Cron] Live channel cache invalidated');
+  } catch (e) { console.error('[Cron] Live channel check failed:', e.message); }
+}
+
+async function handleCronCleanup(env) {
+  console.log('[Cron] Daily cleanup starting...');
+  try {
+    await queryNeon(env, `DELETE FROM live_matches WHERE status = 'finished' AND updated_at < NOW() - INTERVAL '24 hours'`);
+    console.log('[Cron] Cleanup complete');
+  } catch (e) { console.error('[Cron] Cleanup failed:', e.message); }
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    const { pathname } = url;
 
-    if (!isBackendPath(url.pathname)) {
-      return env.ASSETS.fetch(request);
-    }
+    if (request.method === 'OPTIONS') return corsPreflight();
 
-    const origins = [];
-    if (env && env.API_ORIGIN) origins.push(String(env.API_ORIGIN).replace(/\/$/, ""));
-    for (const o of API_ORIGINS) {
-      if (!origins.includes(o)) origins.push(o);
-    }
+    if (pathname.startsWith('/api/')) {
+      if (pathname === '/api/health') return handleHealth(env);
+      if (pathname === '/api/articles') return handleArticles(env, url);
+      const articleMatch = pathname.match(/^\/api\/articles\/(\d+)$/);
+      if (articleMatch) return handleArticleById(env, articleMatch[1]);
+      if (pathname.startsWith('/api/sports')) return handleSports(env, url);
+      if (pathname === '/api/youtube/live-channels') return handleLiveChannels(env);
+      if (pathname === '/api/streams/live') return handleLiveStreams(env);
+      if (pathname === '/api/queue/jobs' && request.method === 'POST') return handleEnqueueJob(env, request);
 
-    let lastError = null;
-    for (const origin of origins) {
-      try {
-        const upstream = await proxyToOrigin(origin, request, url);
-        const ct = upstream.headers.get("content-type") || "";
-        const retryableStatus = [502, 503, 504, 521, 522, 523, 524].includes(upstream.status);
-        const looksLikeCfHtml = upstream.status === 400 && ct.includes("text/html");
-
-        if (retryableStatus || looksLikeCfHtml) {
-          lastError = `upstream ${origin} returned ${upstream.status}`;
-          continue;
-        }
-
-        const headers = new Headers(upstream.headers);
-        headers.set("Cache-Control", "no-store");
-        headers.set("x-realssa-upstream", origin);
-        return new Response(upstream.body, {
-          status: upstream.status,
-          statusText: upstream.statusText,
-          headers,
-        });
-      } catch (err) {
-        lastError = `${origin}: ${err && err.message ? err.message : String(err)}`;
+      const origins = [env.API_ORIGIN, 'https://p01--realssa--nyh9rdsyb7yb.code.run', 'https://api.realssanews.com.ng'].filter(Boolean);
+      for (const origin of origins) {
+        try {
+          const target = new URL(pathname + url.search, origin);
+          const upstream = await fetch(target.toString(), {
+            method: request.method,
+            headers: request.headers,
+            body: request.method !== 'GET' && request.method !== 'HEAD' ? request.body : undefined,
+          });
+          return new Response(upstream.body, {
+            status: upstream.status,
+            headers: { 'content-type': upstream.headers.get('content-type') || 'application/json' },
+          });
+        } catch (_) {}
       }
+      return json(404, { error: 'API endpoint not found', path: pathname });
     }
 
-    if (url.pathname === "/api/health") {
-      return jsonResponse(200, {
-        status: "degraded",
-        database: "unknown",
-        upstream: "unreachable",
-        error: lastError,
-        timestamp: new Date().toISOString(),
-      });
+    if (request.method === 'POST' && url.searchParams.has('cron')) {
+      const cronType = url.searchParams.get('cron');
+      if (cronType === 'rss') { await handleCronRssIngestion(env); return json(200, { ok: true }); }
+      if (cronType === 'sports') { await handleCronSportsRefresh(env); return json(200, { ok: true }); }
+      if (cronType === 'live-channels') { await handleCronLiveChannelCheck(env); return json(200, { ok: true }); }
+      if (cronType === 'cleanup') { await handleCronCleanup(env); return json(200, { ok: true }); }
+      return json(400, { error: 'Unknown cron type' });
     }
 
-    return jsonResponse(503, {
-      error: "Backend temporarily unavailable",
-      retryable: true,
-      detail: lastError,
-    });
+    if (env.ASSETS) return env.ASSETS.fetch(request);
+    return json(404, { error: 'Not found' });
   },
 
+  async scheduled(controller, env, ctx) {
+    const cron = controller.cron;
+    if (cron === '*/15 * * * *') ctx.waitUntil(handleCronRssIngestion(env));
+    else if (cron === '*/30 * * * *') ctx.waitUntil(handleCronSportsRefresh(env));
+    else if (cron === '0 */6 * * *') ctx.waitUntil(handleCronLiveChannelCheck(env));
+    else if (cron === '0 3 * * *') ctx.waitUntil(handleCronCleanup(env));
+  },
+
+  async queue(batch, env, ctx) {
+    for (const message of batch.messages) {
+      try {
+        console.log('[Queue] Processing:', message.body.type);
+        message.ack();
+      } catch (e) {
+        console.error('[Queue] Job failed:', e.message);
+        message.retry();
+      }
+    }
+  },
 };

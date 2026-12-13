@@ -3084,6 +3084,18 @@ app.get('/api/streams/live', async (req, res) => {
   }
 });
 
+// ── YouTube Live News Channels — detects which channels are ACTUALLY streaming ──
+app.get('/api/youtube/live-channels', async (req, res) => {
+  try {
+    const { getLiveChannelStatuses } = require('./services/liveNewsService');
+    const channels = await getLiveChannelStatuses();
+    res.json(channels);
+  } catch (err) {
+    console.error('[YouTube Live Channels] Error:', err.message);
+    res.json([]);
+  }
+});
+
 app.get('/api/streams', async (req, res) => {
   try {
     if (!pool) return res.json([]);

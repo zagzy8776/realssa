@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import type Hls from 'hls.js';
 import { apiUrl } from '@/lib/api-base';
 import { X, Server, ChevronLeft, ChevronRight } from 'lucide-react';
@@ -12,22 +12,22 @@ function buildServerList(tmdbId: number, mediaType: 'movie' | 'tv', season: numb
   const isTV = mediaType === 'tv';
   return [
     {
-      name: 'Server 1 · MoviesAPI',
+      name: 'Server 1 · MultiEmbed',
       url: isTV
-        ? `https://moviesapi.to/tv/${tmdbId}/${season}/${episode}`
-        : `https://moviesapi.to/movie/${tmdbId}`
+        ? `https://multiembed.mov/?video_id=${tmdbId}&tmdb=1&s=${season}&e=${episode}`
+        : `https://multiembed.mov/?video_id=${tmdbId}&tmdb=1`
     },
     {
-      name: 'Server 2 · 2Embed',
+      name: 'Server 2 · VidSrc.to',
+      url: isTV
+        ? `https://vidsrc.to/embed/tv/${tmdbId}/${season}/${episode}`
+        : `https://vidsrc.to/embed/movie/${tmdbId}`
+    },
+    {
+      name: 'Server 3 · 2Embed',
       url: isTV
         ? `https://www.2embed.skin/embedtv/${tmdbId}&s=${season}&e=${episode}`
         : `https://www.2embed.skin/embed/${tmdbId}`
-    },
-    {
-      name: 'Server 3 · VidSrc.pm',
-      url: isTV
-        ? `https://vidsrc.pm/embed/tv/${tmdbId}/${season}/${episode}`
-        : `https://vidsrc.pm/embed/movie/${tmdbId}`
     },
     {
       name: 'Server 4 · VidLink',
@@ -46,7 +46,19 @@ function buildServerList(tmdbId: number, mediaType: 'movie' | 'tv', season: numb
       url: isTV
         ? `https://vidsrc.su/embed/tv/${tmdbId}/${season}/${episode}`
         : `https://vidsrc.su/embed/movie/${tmdbId}`
-    }
+    },
+    {
+      name: 'Server 7 · VidSrc.pm',
+      url: isTV
+        ? `https://vidsrc.pm/embed/tv/${tmdbId}/${season}/${episode}`
+        : `https://vidsrc.pm/embed/movie/${tmdbId}`
+    },
+    {
+      name: 'Server 8 · Embed.su',
+      url: isTV
+        ? `https://embed.su/embed/tv/${tmdbId}/${season}/${episode}`
+        : `https://embed.su/embed/movie/${tmdbId}`
+    },
   ];
 }
 
@@ -79,6 +91,10 @@ export default function CinemaPlayer({
   const [fallbackSources, setFallbackSources] = useState<Array<{ name: string; url: string }>>([]);
   const manualServer = useRef(false);
   const lastSave = useRef(0);
+  // Auto-advance: if an iframe server stays blank for too long, move to the next one.
+  const [iframeLoading, setIframeLoading] = useState(true);
+  const autoAdvanceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const save = (video: HTMLVideoElement) => {
     if (Number.isFinite(video.duration) && video.currentTime > 0) onProgress?.(video.currentTime, video.duration);
   };
@@ -155,6 +171,36 @@ export default function CinemaPlayer({
     };
   }, [directStream]);
 
+  // ── Auto-advance iframe server when blank for too long ──
+  // If an iframe server hasn't reported onLoad within 12 seconds, it's probably
+  // blank/blocked — move to the next server automatically.
+  const handleIframeLoad = useCallback(() => {
+    setIframeLoading(false);
+    if (autoAdvanceRef.current) { clearTimeout(autoAdvanceRef.current); autoAdvanceRef.current = null; }
+  }, []);
+
+  useEffect(() => {
+    if (directStream || !iframeLoading) return;
+    // Start a 12-second timer; if the iframe hasn't loaded, try the next server.
+    autoAdvanceRef.current = setTimeout(() => {
+      if (!manualServer.current && activeIdx < availableServers.length - 1) {
+        setActiveIdx(i => i + 1);
+        setIframeLoading(true);
+      }
+    }, 12000);
+    return () => {
+      if (autoAdvanceRef.current) { clearTimeout(autoAdvanceRef.current); autoAdvanceRef.current = null; }
+    };
+  }, [activeIdx, directStream, iframeLoading, availableServers.length]);
+
+  const handleSwitchServer = (idx: number) => {
+    manualServer.current = true;
+    setDirectStream(null);
+    setActiveIdx(idx);
+    setShowServers(false);
+    setIframeLoading(true);
+  };
+
   return (
     // TRUE FULLSCREEN — covers entire phone/screen, bg gradient for spatial feel
     <div className="fixed inset-0 z-[9999] bg-gradient-to-b from-zinc-950 via-black to-zinc-950 flex flex-col">
@@ -174,7 +220,7 @@ export default function CinemaPlayer({
             {availableServers.map((srv, i) => (
               <button
                 key={i}
-                onClick={() => { manualServer.current = true; setDirectStream(null); setActiveIdx(i); setShowServers(false); }}
+                onClick={() => handleSwitchServer(i)}
                 className={`px-4 py-2 rounded-full text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all shrink-0 active:scale-95 ${
                   i === activeIdx
                     ? 'bg-gradient-to-r from-amber-500 to-amber-600 text-black shadow-md shadow-amber-500/25 scale-105 font-black'
@@ -214,6 +260,7 @@ export default function CinemaPlayer({
               key={String(tmdbId) + '-' + mediaType + '-' + season + '-' + episode + '-' + activeIdx}
               src={activeServer.url}
               className="absolute inset-0 w-full h-full"
+              onLoad={handleIframeLoad}
             />
           )}
 

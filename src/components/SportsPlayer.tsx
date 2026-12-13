@@ -120,6 +120,18 @@ const IFRAME_SERVERS = [
     buildUrl: (id: string | number) => `https://strikeout.im/embed/${id}`,
     homepage: 'https://strikeout.im',
   },
+  {
+    label: 'Server 4',
+    key: 'crackstreams',
+    buildUrl: (id: string | number) => `https://crackstreams.top/embed/${id}`,
+    homepage: 'https://crackstreams.top',
+  },
+  {
+    label: 'Server 5',
+    key: 'buffstreams',
+    buildUrl: (id: string | number) => `https://buffstreams.tv/embed/${id}`,
+    homepage: 'https://buffstreams.tv',
+  },
 ];
 
 // Browse-only channel ids open a provider homepage. Match ids are opaque

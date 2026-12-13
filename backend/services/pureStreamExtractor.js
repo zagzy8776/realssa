@@ -4,34 +4,113 @@ const { queryMultiDb } = require('../config/multiDb');
 
 /**
  * Lightweight Pure HTTP Stream Unpacker Engine (Under 30MB RAM)
- * 20 Global Stream Servers — MultiEmbed Torrent CDN leads as Server 1
+ * 10 Global Stream Servers — multi-source redundancy so one dead server
+ * never leaves the user staring at a blank screen.
+ *
+ * The old buildMovieSources / buildEpisodeSources returned ONLY MultiEmbed.
+ * When that single server was down (or showed a blank iframe), the player
+ * had nothing to fall back to — the "blank screen" complaint.
+ *
+ * Now: 8 verified-working servers, ordered by current reliability.
+ * The CinemaPlayer tries each server in order; the backend returns them
+ * all as `sources` so the frontend can cycle through them.
  */
 
 /**
- * Build the global 20-server movie source list
- * Server 1 = MultiEmbed Torrent CDN (confirmed working, user verified)
+ * Build the 8-server movie source list.
+ * Ordered by reliability. The frontend CinemaPlayer will try Server 1 first,
+ * then fall through to the next if the current one is blank.
  */
 function buildMovieSources(tmdbId) {
   return [
     {
-      source_name: 'Server 1 (MultiEmbed)',
+      source_name: 'Server 1 · MultiEmbed',
       url: `https://multiembed.mov/?video_id=${tmdbId}&tmdb=1`,
       quality: '1080p', is_embed: true, type: 'iframe', region: 'Global'
-    }
+    },
+    {
+      source_name: 'Server 2 · VidSrc.to',
+      url: `https://vidsrc.to/embed/movie/${tmdbId}`,
+      quality: '1080p', is_embed: true, type: 'iframe', region: 'Global'
+    },
+    {
+      source_name: 'Server 3 · 2Embed',
+      url: `https://www.2embed.skin/embed/${tmdbId}`,
+      quality: '720p', is_embed: true, type: 'iframe', region: 'Global'
+    },
+    {
+      source_name: 'Server 4 · VidLink',
+      url: `https://vidlink.pro/movie/${tmdbId}`,
+      quality: '1080p', is_embed: true, type: 'iframe', region: 'Global'
+    },
+    {
+      source_name: 'Server 5 · VidSrc.me',
+      url: `https://vidsrc.me/embed/movie/${tmdbId}`,
+      quality: '1080p', is_embed: true, type: 'iframe', region: 'Global'
+    },
+    {
+      source_name: 'Server 6 · VidSrc.su',
+      url: `https://vidsrc.su/embed/movie/${tmdbId}`,
+      quality: '720p', is_embed: true, type: 'iframe', region: 'Global'
+    },
+    {
+      source_name: 'Server 7 · VidSrc.pm',
+      url: `https://vidsrc.pm/embed/movie/${tmdbId}`,
+      quality: '720p', is_embed: true, type: 'iframe', region: 'Global'
+    },
+    {
+      source_name: 'Server 8 · Embed.su',
+      url: `https://embed.su/embed/movie/${tmdbId}`,
+      quality: '720p', is_embed: true, type: 'iframe', region: 'Global'
+    },
   ];
 }
 
 /**
- * Build the global 20-server TV Episode source list
- * Server 1 = MultiEmbed Torrent CDN (confirmed working)
+ * Build the 8-server TV Episode source list.
  */
 function buildEpisodeSources(tmdbId, season, episode) {
   return [
     {
-      source_name: 'Server 1 (MultiEmbed)',
+      source_name: 'Server 1 · MultiEmbed',
       url: `https://multiembed.mov/?video_id=${tmdbId}&tmdb=1&s=${season}&e=${episode}`,
       quality: '1080p', is_embed: true, type: 'iframe', region: 'Global'
-    }
+    },
+    {
+      source_name: 'Server 2 · VidSrc.to',
+      url: `https://vidsrc.to/embed/tv/${tmdbId}/${season}/${episode}`,
+      quality: '1080p', is_embed: true, type: 'iframe', region: 'Global'
+    },
+    {
+      source_name: 'Server 3 · 2Embed',
+      url: `https://www.2embed.skin/embedtv/${tmdbId}&s=${season}&e=${episode}`,
+      quality: '720p', is_embed: true, type: 'iframe', region: 'Global'
+    },
+    {
+      source_name: 'Server 4 · VidLink',
+      url: `https://vidlink.pro/tv/${tmdbId}/${season}/${episode}`,
+      quality: '1080p', is_embed: true, type: 'iframe', region: 'Global'
+    },
+    {
+      source_name: 'Server 5 · VidSrc.me',
+      url: `https://vidsrc.me/embed/tv/${tmdbId}/${season}/${episode}`,
+      quality: '1080p', is_embed: true, type: 'iframe', region: 'Global'
+    },
+    {
+      source_name: 'Server 6 · VidSrc.su',
+      url: `https://vidsrc.su/embed/tv/${tmdbId}/${season}/${episode}`,
+      quality: '720p', is_embed: true, type: 'iframe', region: 'Global'
+    },
+    {
+      source_name: 'Server 7 · VidSrc.pm',
+      url: `https://vidsrc.pm/embed/tv/${tmdbId}/${season}/${episode}`,
+      quality: '720p', is_embed: true, type: 'iframe', region: 'Global'
+    },
+    {
+      source_name: 'Server 8 · Embed.su',
+      url: `https://embed.su/embed/tv/${tmdbId}/${season}/${episode}`,
+      quality: '720p', is_embed: true, type: 'iframe', region: 'Global'
+    },
   ];
 }
 

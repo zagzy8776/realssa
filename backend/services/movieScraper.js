@@ -3,29 +3,115 @@ const redisService = require('./redisService');
 
 /**
  * Resolves standard free stream embed URLs for a Movie by its TMDB ID.
+ * 8 servers — redundancy so one dead server never blanks the player.
  */
 function resolveMovieEmbeds(tmdbId) {
   return [
     {
-      source_name: 'Server 1 (MultiEmbed)',
+      source_name: 'Server 1 · MultiEmbed',
       url: `https://multiembed.mov/?video_id=${tmdbId}&tmdb=1`,
       quality: '1080p',
       is_embed: true
-    }
+    },
+    {
+      source_name: 'Server 2 · VidSrc.to',
+      url: `https://vidsrc.to/embed/movie/${tmdbId}`,
+      quality: '1080p',
+      is_embed: true
+    },
+    {
+      source_name: 'Server 3 · 2Embed',
+      url: `https://www.2embed.skin/embed/${tmdbId}`,
+      quality: '720p',
+      is_embed: true
+    },
+    {
+      source_name: 'Server 4 · VidLink',
+      url: `https://vidlink.pro/movie/${tmdbId}`,
+      quality: '1080p',
+      is_embed: true
+    },
+    {
+      source_name: 'Server 5 · VidSrc.me',
+      url: `https://vidsrc.me/embed/movie/${tmdbId}`,
+      quality: '1080p',
+      is_embed: true
+    },
+    {
+      source_name: 'Server 6 · VidSrc.su',
+      url: `https://vidsrc.su/embed/movie/${tmdbId}`,
+      quality: '720p',
+      is_embed: true
+    },
+    {
+      source_name: 'Server 7 · VidSrc.pm',
+      url: `https://vidsrc.pm/embed/movie/${tmdbId}`,
+      quality: '720p',
+      is_embed: true
+    },
+    {
+      source_name: 'Server 8 · Embed.su',
+      url: `https://embed.su/embed/movie/${tmdbId}`,
+      quality: '720p',
+      is_embed: true
+    },
   ];
 }
 
 /**
  * Resolves standard free stream embed URLs for a TV Show Episode by TMDB ID, Season, and Episode.
+ * 8 servers — redundancy so one dead server never blanks the player.
  */
 function resolveEpisodeEmbeds(tmdbId, season, episode) {
   return [
     {
-      source_name: 'Server 1 (MultiEmbed)',
+      source_name: 'Server 1 · MultiEmbed',
       url: `https://multiembed.mov/?video_id=${tmdbId}&tmdb=1&s=${season}&e=${episode}`,
       quality: '1080p',
       is_embed: true
-    }
+    },
+    {
+      source_name: 'Server 2 · VidSrc.to',
+      url: `https://vidsrc.to/embed/tv/${tmdbId}/${season}/${episode}`,
+      quality: '1080p',
+      is_embed: true
+    },
+    {
+      source_name: 'Server 3 · 2Embed',
+      url: `https://www.2embed.skin/embedtv/${tmdbId}&s=${season}&e=${episode}`,
+      quality: '720p',
+      is_embed: true
+    },
+    {
+      source_name: 'Server 4 · VidLink',
+      url: `https://vidlink.pro/tv/${tmdbId}/${season}/${episode}`,
+      quality: '1080p',
+      is_embed: true
+    },
+    {
+      source_name: 'Server 5 · VidSrc.me',
+      url: `https://vidsrc.me/embed/tv/${tmdbId}/${season}/${episode}`,
+      quality: '1080p',
+      is_embed: true
+    },
+    {
+      source_name: 'Server 6 · VidSrc.su',
+      url: `https://vidsrc.su/embed/tv/${tmdbId}/${season}/${episode}`,
+      quality: '720p',
+      is_embed: true
+    },
+    {
+      source_name: 'Server 7 · VidSrc.pm',
+      url: `https://vidsrc.pm/embed/tv/${tmdbId}/${season}/${episode}`,
+      quality: '720p',
+      is_embed: true
+    },
+    {
+      source_name: 'Server 8 · Embed.su',
+      url: `https://embed.su/embed/tv/${tmdbId}/${season}/${episode}`,
+      quality: '720p',
+      is_embed: true
+    },
   ];
 }
 

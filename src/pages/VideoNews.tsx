@@ -649,6 +649,35 @@ const VideoNews = ({ isEmbedded = false }: { isEmbedded?: boolean }) => {
     return VIDEO_CHANNELS[0];
   });
 
+  // ── Live channel detection — which YouTube channels are ACTUALLY streaming now ──
+  const [liveChannelIds, setLiveChannelIds] = useState<Set<string>>(new Set());
+  const [liveChannelsLoaded, setLiveChannelsLoaded] = useState(false);
+
+  useEffect(() => {
+    const fetchLiveStatus = async () => {
+      try {
+        const res = await fetch(apiUrl('/api/youtube/live-channels'));
+        if (res.ok) {
+          const data = await res.json();
+          // Build a set of channel IDs that are currently live
+          const liveSet = new Set<string>();
+          for (const ch of (Array.isArray(data) ? data : [])) {
+            if (ch.isLive) liveSet.add(ch.channelId);
+          }
+          setLiveChannelIds(liveSet);
+        }
+      } catch (err) {
+        console.warn('[VideoNews] Live channel check failed:', err);
+      } finally {
+        setLiveChannelsLoaded(true);
+      }
+    };
+    fetchLiveStatus();
+    // Refresh live status every 5 minutes
+    const interval = setInterval(fetchLiveStatus, 5 * 60 * 1000);
+    return () => clearInterval(interval);
+  }, []);
+
   const changeChannel = (channel: VideoChannel) => {
     setActiveChannel(channel);
     setIsPlayerActive(true);
@@ -838,9 +867,18 @@ const VideoNews = ({ isEmbedded = false }: { isEmbedded?: boolean }) => {
 
   const [channelCategory, setChannelCategory] = useState<string>('all');
   const CHANNEL_CATS = ['all', 'worldcup', 'breaking', 'nigeria', 'africa', 'usa', 'uk', 'sports', 'business', 'ghana', 'japan', 'australia', 'religious'];
-  const featuredChannels = channelCategory === 'all'
+  const baseChannels = channelCategory === 'all'
     ? VIDEO_CHANNELS
     : VIDEO_CHANNELS.filter(c => c.category === channelCategory);
+
+  // Sort: channels that are LIVE right now come first.
+  // The liveChannelIds set is populated by /api/youtube/live-channels which
+  // probes each channel's /streams page for the isLive flag.
+  const featuredChannels = [...baseChannels].sort((a, b) => {
+    const aLive = liveChannelIds.has(a.id) ? 1 : 0;
+    const bLive = liveChannelIds.has(b.id) ? 1 : 0;
+    return bLive - aLive;
+  });
 
   return (
     <div className={isEmbedded ? "bg-background" : "min-h-screen bg-background"}>
@@ -962,14 +1000,21 @@ const VideoNews = ({ isEmbedded = false }: { isEmbedded?: boolean }) => {
               )}
               <div className="space-y-3">
                 {activeTab === 'tv' ? (
-                  featuredChannels.map(channel => (
+                  featuredChannels.map(channel => {
+                    const isLiveNow = liveChannelIds.has(channel.id);
+                    return (
                     <div 
                       key={channel.id}
                       onClick={() => changeChannel(channel)}
-                      className={`flex gap-3 p-2 rounded-lg cursor-pointer transition-all duration-300 ${activeChannel.id === channel.id ? 'bg-primary/20 border border-primary/50' : 'hover:bg-zinc-800 border border-transparent'}`}
+                      className={`flex gap-3 p-2 rounded-lg cursor-pointer transition-all duration-300 ${activeChannel.id === channel.id ? 'bg-primary/20 border border-primary/50' : isLiveNow ? 'bg-red-500/5 border border-red-500/20 hover:bg-zinc-800' : 'hover:bg-zinc-800 border border-transparent'}`}
                     >
                       <div className="relative w-24 aspect-video rounded overflow-hidden shrink-0">
                         <img src={channel.thumbnail} alt={channel.title} className="object-cover w-full h-full" />
+                        {isLiveNow && (
+                          <span className="absolute top-1 left-1 bg-red-600 text-white text-[8px] font-black px-1.5 py-0.5 rounded flex items-center gap-0.5">
+                            <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" /> LIVE
+                          </span>
+                        )}
                         {activeChannel.id === channel.id && (
                           <div className="absolute inset-0 bg-black/40 flex items-center justify-center">
                             <div className="w-2 h-2 rounded-full bg-red-500 animate-pulse"></div>
@@ -977,11 +1022,11 @@ const VideoNews = ({ isEmbedded = false }: { isEmbedded?: boolean }) => {
                         )}
                       </div>
                       <div className="flex-1 min-w-0 py-1">
-                        <h4 className="text-sm font-medium line-clamp-2 text-zinc-200">{channel.title}</h4>
+                        <h4 className={`text-sm font-medium line-clamp-2 ${isLiveNow ? 'text-white' : 'text-zinc-200'}`}>{channel.title}</h4>
                         <p className="text-xs text-zinc-500 mt-1">{channel.source}</p>
                       </div>
                     </div>
-                  ))
+                  );})
                 ) : (
                   liveStreams.length > 0 ? (
                     liveStreams.map(stream => (

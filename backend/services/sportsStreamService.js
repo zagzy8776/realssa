@@ -96,6 +96,18 @@ const IPTV_PLAYLISTS = [
   ['id', 'https://iptv-org.github.io/iptv/countries/id.m3u'],
   ['spa', 'https://iptv-org.github.io/iptv/languages/spa.m3u'],
   ['por', 'https://iptv-org.github.io/iptv/languages/por.m3u'],
+  // Additional playlists for wider sports coverage
+  ['uk', 'https://iptv-org.github.io/iptv/countries/uk.m3u'],
+  ['fr', 'https://iptv-org.github.io/iptv/countries/fr.m3u'],
+  ['de', 'https://iptv-org.github.io/iptv/countries/de.m3u'],
+  ['it', 'https://iptv-org.github.io/iptv/countries/it.m3u'],
+  ['es', 'https://iptv-org.github.io/iptv/countries/es.m3u'],
+  ['tr', 'https://iptv-org.github.io/iptv/countries/tr.m3u'],
+  ['br', 'https://iptv-org.github.io/iptv/countries/br.m3u'],
+  ['za', 'https://iptv-org.github.io/iptv/countries/za.m3u'],
+  ['ng', 'https://iptv-org.github.io/iptv/countries/ng.m3u'],
+  ['ar', 'https://iptv-org.github.io/iptv/languages/ara.m3u'],
+  ['fra', 'https://iptv-org.github.io/iptv/languages/fra.m3u'],
 ];
 
 // Keep only likely live-sports broadcasters.
@@ -108,7 +120,7 @@ const IPTV_CHANNEL_FILTER = /(sport|espn|fox sport|scc|supersport|bein|arena|spo
 // space is tiny in memory, and resolution work is a cheap in-memory scan.
 // MUST stay above 278 or the sports category gets truncated (it was 40!).
 const IPTV_MAX_PER_PLAYLIST = 400;
-const IPTV_LIBRARY_MAX = 1200;
+const IPTV_LIBRARY_MAX = 2000;
 
 // ── Dead-channel memory ──
 // Some upstreams in the library are permanently gone (e.g. the Portuguese
@@ -422,7 +434,7 @@ function parseExtinfName(line) {
 // at 87 channels and the majors (Sky, Star Sports, SuperSport) were missing.
 // Longer timeout + a concurrency gate fixes it.
 const IPTV_FETCH_TIMEOUT = 45000;
-const IPTV_FETCH_CONCURRENCY = 6;
+const IPTV_FETCH_CONCURRENCY = 10;
 const IPTV_MAX_BYTES = 12 * 1024 * 1024; // bail out on runaway files
 
 async function parseIptvPlaylist(playlistUrl) {
