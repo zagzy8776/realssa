@@ -1231,11 +1231,19 @@ app.get('/api/articles', async (req, res) => {
           needsSummary: !row.ai_summary && row.content_type === 'article'
         }));
       } catch (dbError) {
-        console.error('[Articles] News database query failed:', dbError.message);
-        return res.status(503).json({
-          error: 'News database temporarily unavailable',
-          retryable: true
-        });
+        console.warn('[Articles] DB failed, serving live RSS pool:', dbError.message);
+        try {
+          const livePool = await fetchHomeLivePool(limit);
+          const combined = [...(jsonArticles || []), ...livePool];
+          try { await enrichArticlesWithReactions(combined, deviceId); } catch {}
+          return res.json(combined);
+        } catch (liveErr) {
+          console.error('[Articles] Live fallback failed:', liveErr.message);
+          return res.status(503).json({
+            error: 'News temporarily unavailable',
+            retryable: true
+          });
+        }
       }
     }
 
@@ -1245,23 +1253,8 @@ app.get('/api/articles', async (req, res) => {
     // the static welcome article.
     if (rssArticles.length === 0) {
       try {
-        const liveNewsHandler = require('../api/news.js');
-        const liveResponse = {
-          statusCode: 200,
-          headers: {},
-          setHeader(name, value) { this.headers[name] = value; },
-          status(code) { this.statusCode = code; return this; },
-          json(payload) { this.payload = payload; return this; }
-        };
-        await liveNewsHandler({
-          method: 'GET',
-          url: '/api/news/latest?limit=' + limit,
-          query: { limit: String(limit) }
-        }, liveResponse);
-        const liveArticles = Array.isArray(liveResponse.payload)
-          ? liveResponse.payload
-          : (liveResponse.payload?.articles || []);
-        rssArticles = liveArticles.map(article => ({
+        const livePool = await fetchHomeLivePool(limit);
+        rssArticles = livePool.map(article => ({
           ...article,
           source: article.source || 'rss-live',
           status: 'published',
@@ -2361,73 +2354,39 @@ const worldFeeds = [
 // Helper function to extract image from RSS item - IMPROVED VERSION
 const extractImageFromItem = (item, base) => require('./services/feedImages').feedImages(item, item.link || base)[0] || null;
 
-// Helper function to fetch RSS feeds
+// Helper function to fetch RSS feeds. Delegates to liveRssService, which
+// fetches feeds in PARALLEL with an 8s timeout + TTL cache and guarantees
+// every article carries an image (brand fallback). The previous sequential
+// implementation (15s/feed, imageless items dropped) is why DB-empty reads
+// hung for 45s+ and then returned [].
+const { fetchLiveArticles } = require('./services/liveRssService');
 const fetchRSSFeeds = async (feeds) => {
-  const allArticles = [];
-  const parser = new Parser({
-    customFields: {
-      item: [
-        ['media:content', 'media:content'],
-        ['media:thumbnail', 'media:thumbnail'],
-        ['enclosure', 'enclosure'],
-        ['content:encoded', 'content:encoded'],
-        ['description', 'description']
-      ]
-    }
-  });
+  const live = await fetchLiveArticles(feeds, { category: 'news' });
+  return live.slice(0, 50).map(a => ({ ...a, source: 'rss' }));
+};
 
-  for (const feedUrl of feeds) {
-    try {
-      console.log(`Fetching RSS feed: ${feedUrl}`);
-      // Enforce a strict 15-second timeout using fetch timeout signal
-      const res = await fetch(feedUrl, {
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-          'Accept': 'application/rss+xml, application/xml, text/xml, */*',
-          ...conditionalHeaders(feedUrl)
-        },
-        signal: AbortSignal.timeout(15000)
-      });
-      if (res.status === 304) continue; // unchanged — skip parse/insert
-      if (!res.ok) throw new Error(`Status code ${res.status}`);
-      const xmlText = await res.text();
-      recordValidators(feedUrl, res.headers, xmlText, { cacheBody: true });
-      // Runtime validation: HTML challenge/error pages are not feeds.
-      if (!sniffFeedBody(xmlText)) throw new Error('Not a feed body (HTML or non-feed response)');
-      const sanitizedXml = xmlText.replace(/&(?!amp;|lt;|gt;|quot;|#39;)/g, '&amp;');
-      const feed = await parser.parseString(sanitizedXml);
-
-      feed.items.forEach(item => {
-        const article = {
-          id: item.guid || item.link || Math.random().toString(36).substr(2, 9),
-          title: item.title || 'No title',
-          excerpt: item.contentSnippet || item.summary || item.title || 'No content',
-          content: item.content || item.summary || item.contentSnippet || '',
-          category: 'news',
-          image: extractImageFromItem(item, feedUrl),
-          readTime: '5 min read',
-          author: feed.title || 'Unknown Source',
-          source: 'rss',
-          externalLink: item.link,
-          date: item.pubDate || new Date().toISOString(),
-          contentType: 'article',
-          status: 'published',
-          featured: false
-        };
-        if (!article.image) return;
-        allArticles.push(article);
-      });
-
-    } catch (error) {
-      console.error(`Error fetching RSS feed ${feedUrl}:`, error.message);
+// Homepage / ForYou mixed live pool: Nigerian + world + sports feeds in
+// parallel, deduped, newest first. Used whenever the DB is empty, the DB
+// query fails, or no DATABASE_URL is configured.
+async function fetchHomeLivePool(limit = 120) {
+  const pools = await Promise.allSettled([
+    fetchLiveArticles(nigerianFeeds.slice(0, 4), { category: 'nigerian-news' }),
+    fetchLiveArticles(worldFeeds.filter(u => !/variety|rollingstone|theverge|wired|espn|coindesk|cointelegraph|gamespot|pcgamer|kotaku|businessoffashion|fashionista|wwd/i.test(u)).slice(0, 4), { category: 'world' }),
+    fetchLiveArticles(sportsFeeds.slice(0, 3), { category: 'sports' }),
+  ]);
+  const seen = new Set();
+  const merged = [];
+  for (const p of pools) {
+    if (p.status !== 'fulfilled') continue;
+    for (const a of p.value) {
+      if (!a || !a.externalLink || seen.has(a.externalLink)) continue;
+      seen.add(a.externalLink);
+      merged.push(a);
     }
   }
-
-  // Sort by date (newest first) and limit to 50 articles
-  return allArticles
-    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
-    .slice(0, 50);
-};
+  merged.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  return merged.slice(0, limit);
+}
 
 // ─── HELPER: DB-first news fetcher (instant from Neon DB, live RSS fallback) ───
 // This prevents timeout errors on Android
@@ -2576,36 +2535,35 @@ const makeDbFirstRoute = (category, feedList, dbCategory) => async (req, res) =>
       }
     }
 
-    // 3. Fallback: live RSS scraping (if DB is empty or has failed)
+    // 3. Fallback: live RSS scraping (if DB is empty or has failed).
+    // Parallel via liveRssService; tries up to 6 feeds so a couple of dead
+    // publishers (Punch/Premium Times are often down) can't empty the page.
     if (!dbSuccess) {
-      console.log(`DB empty or offline for [${cat}], falling back to live RSS (fetching max 3 feeds)...`);
-      const liveArticles = await fetchRSSFeeds(feedList.slice(0, 3));
-      let combined = [...matchingJson, ...liveArticles];
+      console.log(`DB empty or offline for [${cat}], falling back to live RSS (parallel, max 6 feeds)...`);
+      const page2 = parseInt(req.query.page) || 1;
+      const limit2 = parseInt(req.query.limit) || 50;
+      const liveArticles = await fetchLiveArticles(feedList.slice(0, 6), {
+        category: Array.isArray(cats) ? cats[0] : category,
+      }).catch(() => []);
+      let combinedLive = [...matchingJson, ...liveArticles];
       if (excludeList.length > 0) {
-        combined = combined.filter(a => !excludeList.includes(a.id));
+        combinedLive = combinedLive.filter(a => !excludeList.includes(a.id));
       }
-      combined.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-
+      combinedLive.sort((a, b) => new Date(b.date || b.published_at).getTime() - new Date(a.date || a.published_at).getTime());
       if (req.query.paginated === 'true') {
-        const page = parseInt(req.query.page) || 1;
-        const limit = parseInt(req.query.limit) || 50;
-        const slice = combined.slice((page - 1) * limit, page * limit);
-        try {
-          await enrichArticlesWithReactions(slice, deviceId);
-        } catch (reactErr) {
+        const slice = combinedLive.slice((page2 - 1) * limit2, page2 * limit2);
+        try { await enrichArticlesWithReactions(slice, deviceId); } catch (reactErr) {
           console.warn('⚠️ [Reactions] Failed to enrich reactions:', reactErr.message);
         }
         return res.json({
           articles: slice,
-          pagination: { currentPage: page, totalPages: Math.ceil(combined.length / limit), totalItems: combined.length, itemsPerPage: limit }
+          pagination: { currentPage: page2, totalPages: Math.ceil(combinedLive.length / limit2), totalItems: combinedLive.length, itemsPerPage: limit2 }
         });
       }
-      try {
-        await enrichArticlesWithReactions(combined, deviceId);
-      } catch (reactErr) {
+      try { await enrichArticlesWithReactions(combinedLive, deviceId); } catch (reactErr) {
         console.warn('⚠️ [Reactions] Failed to enrich reactions:', reactErr.message);
       }
-      return res.json(combined);
+      return res.json(combinedLive);
     }
   } catch (error) {
     console.error(`Error fetching [${cat}] news:`, error.message);
@@ -3493,7 +3451,14 @@ app.get('/api/feed/foryou', async (req, res) => {
       : [];
 
     if (!process.env.DATABASE_URL || !pool) {
-      return res.status(503).json({ error: 'News database is not configured', retryable: false });
+      // No DB configured: serve the live RSS pool instead of an empty feed.
+      const livePool = await fetchHomeLivePool(limit).catch(() => []);
+      let live = livePool;
+      if (excludeIds.length) live = live.filter(a => !excludeIds.includes(a.id) && !excludeIds.includes(a.externalLink));
+      if (cursor) live = live.filter(a => new Date(a.date).getTime() < new Date(cursor).getTime());
+      const pageItems = live.slice(0, limit);
+      const nextCursor = pageItems.length === limit ? pageItems[pageItems.length - 1].date : null;
+      return res.json({ articles: pageItems, nextCursor });
     }
 
     // Fetch this device's category affinity scores
@@ -3575,26 +3540,16 @@ app.get('/api/feed/foryou', async (req, res) => {
       source: 'rss'
     }));
 
-    // Neon can be connected while the persistence table is still empty during
-    // initial deployment. Reuse the public RSS reader instead of returning an
-    // empty personalized feed to the homepage.
+    // Neon can be connected while rss_articles is still empty during
+    // bootstrap. Serve the live RSS pool (cursor/exclude aware) instead of
+    // an empty personalized feed.
     if (articles.length === 0) {
       try {
-        const liveNewsHandler = require('../api/news.js');
-        const liveResponse = {
-          statusCode: 200,
-          headers: {},
-          setHeader(name, value) { this.headers[name] = value; },
-          status(code) { this.statusCode = code; return this; },
-          json(payload) { this.payload = payload; return this; }
-        };
-        await liveNewsHandler({ method: 'GET', url: `/api/news/latest?limit=${limit}`, query: { limit: String(limit) } }, liveResponse);
-        const liveRows = Array.isArray(liveResponse.payload)
-          ? liveResponse.payload
-          : (liveResponse.payload?.articles || []);
-        articles = liveRows.map(article => ({
+        let livePool = await fetchHomeLivePool(Math.max(limit, 120));
+        if (excludeIds.length) livePool = livePool.filter(a => !excludeIds.includes(a.id) && !excludeIds.includes(a.externalLink));
+        if (cursor) livePool = livePool.filter(a => new Date(a.date).getTime() < new Date(cursor).getTime());
+        articles = livePool.slice(0, limit).map(article => ({
           ...article,
-          id: article.id,
           externalLink: article.externalLink || article.external_link || article.link,
           date: article.date || article.published_at,
           readTime: article.readTime || article.read_time || '5 min read',
@@ -3614,7 +3569,14 @@ app.get('/api/feed/foryou', async (req, res) => {
     res.json({ articles, nextCursor });
   } catch (err) {
     console.error('[ForYou Feed] Error:', err.message);
-    res.status(503).json({ error: 'News feed temporarily unavailable', retryable: true });
+    try {
+      const fallbackPool = await fetchHomeLivePool(limit);
+      const fb = fallbackPool.filter(a => !excludeIds.includes(a.id) && !excludeIds.includes(a.externalLink)).slice(0, limit);
+      const fbCursor = fb.length === limit ? fb[fb.length - 1].date : null;
+      return res.json({ articles: fb, nextCursor: fbCursor });
+    } catch (_) {
+      return res.status(503).json({ error: 'News feed temporarily unavailable', retryable: true });
+    }
   }
 });
 
@@ -3795,7 +3757,8 @@ app.get('/api/news/education', makeDbFirstRoute('education', educationFeeds, 'ed
 app.get('/api/news/sports', async (req, res) => {
   try {
     // 1. Try DB first (instant)
-    if (process.env.DATABASE_URL) {
+    if (process.env.DATABASE_URL && pool) {
+     try {
       const dbResult = await pool.query(
         `SELECT 'rss-' || id AS id, title,
                 COALESCE(ai_summary, original_excerpt) AS excerpt,
@@ -3816,6 +3779,9 @@ app.get('/api/news/sports', async (req, res) => {
           isFeatured: r.is_featured, source: 'rss'
         })));
       }
+     } catch (dbErr) {
+       console.warn('Sports DB failed, falling back to live RSS:', dbErr.message);
+     }
     }
 
     // 2. Fallback — fetch live RSS, insert into DB, then respond
@@ -3883,7 +3849,8 @@ app.get('/api/news/world', async (req, res) => {
     const limit = parseInt(req.query.limit) || 50;
     const offset = (page - 1) * limit;
 
-    if (process.env.DATABASE_URL) {
+    if (process.env.DATABASE_URL && pool) {
+     try {
       const countResult = await pool.query(
         `SELECT COUNT(*) FROM rss_articles WHERE category NOT IN ('sports')`
       );
@@ -3917,6 +3884,9 @@ app.get('/api/news/world', async (req, res) => {
         }
         return res.json(articles);
       }
+     } catch (dbErr) {
+       console.warn('World news DB failed, falling back to live RSS:', dbErr.message);
+     }
     }
 
     // Fallback: live RSS scraping
@@ -7345,42 +7315,35 @@ const CACHE_TTL = 15 * 60 * 1000; // 15 minutes
 // GET /api/stories/grouped
 app.get('/api/stories/grouped', async (req, res) => {
   try {
-    if (!process.env.DATABASE_URL) return res.json([]);
-
     // Return cached data if valid
     if (groupedCache.data && Date.now() - groupedCache.timestamp < CACHE_TTL) {
       return res.json(groupedCache.data);
     }
 
-    const result = await pool.query("SELECT 'rss-' || id AS id, title, COALESCE(ai_summary, original_excerpt) AS excerpt, category, image, source_name AS author, external_link, published_at AS date FROM rss_articles WHERE image IS NOT NULL AND image != '' AND published_at > NOW() - INTERVAL '72 hours' ORDER BY published_at DESC LIMIT 200");
-    let articles = result.rows;
+    let articles = [];
+    if (process.env.DATABASE_URL && pool) {
+      try {
+        const result = await pool.query("SELECT 'rss-' || id AS id, title, COALESCE(ai_summary, original_excerpt) AS excerpt, category, image, source_name AS author, external_link, published_at AS date FROM rss_articles WHERE image IS NOT NULL AND image != '' AND published_at > NOW() - INTERVAL '72 hours' ORDER BY published_at DESC LIMIT 200");
+        articles = result.rows;
+      } catch (dbErr) {
+        console.warn('[Stories] DB failed, using live RSS:', dbErr.message);
+        articles = [];
+      }
+    }
 
     if (articles.length === 0) {
       try {
-        const liveNewsHandler = require('../api/news.js');
-        const liveResponse = {
-          statusCode: 200,
-          headers: {},
-          setHeader(name, value) { this.headers[name] = value; },
-          status(code) { this.statusCode = code; return this; },
-          json(payload) { this.payload = payload; return this; }
-        };
-        await liveNewsHandler({ method: 'GET', url: '/api/news/latest?limit=120', query: { limit: '120' } }, liveResponse);
-        const liveRows = Array.isArray(liveResponse.payload)
-          ? liveResponse.payload
-          : (liveResponse.payload?.articles || []);
-        articles = liveRows
-          .filter(article => article.image)
-          .map(article => ({
-            id: article.id,
-            title: article.title,
-            excerpt: article.excerpt || article.description || '',
-            category: article.category,
-            image: article.image,
-            author: article.author || article.source_name,
-            external_link: article.externalLink || article.external_link || article.link,
-            date: article.date || article.published_at
-          }));
+        const liveRows = await fetchHomeLivePool(120);
+        articles = liveRows.map(article => ({
+          id: article.id,
+          title: article.title,
+          excerpt: article.excerpt || article.description || '',
+          category: article.category,
+          image: article.image,
+          author: article.author || article.source_name,
+          external_link: article.externalLink || article.external_link || article.link,
+          date: article.date || article.published_at
+        }));
       } catch (liveError) {
         console.warn('[Stories] Live RSS fallback failed:', liveError.message);
       }

@@ -9,37 +9,22 @@
   },
 
   // ──────────────────────────────────────────────────────────────────────
-  // Hyperdrive — connection pooling between Cloudflare Workers and Neon
-  // Workers use Hyperdrive to reach Neon without exhausting Postgres connections
+  // Hyperdrive / R2 / KV bindings are intentionally NOT declared here.
+  // The previous entries used placeholder NAMES ("realssa-neon-hyperdrive",
+  // "realssa-kv-namespace") where Wrangler requires real resource IDs —
+  // a deploy with them fails validation, which is why the live Worker only
+  // ever had the ASSETS binding. The Worker no longer talks to Postgres
+  // directly (backend on Northflank owns all SQL), so no Hyperdrive/KV/R2
+  // binding is needed for articles to flow.
+  //
+  // To re-enable later, create the resources and paste their real IDs:
+  //   npx wrangler hyperdrive create realssa-neon-hyperdrive --connection-string "<NEON_URL>"
+  //   npx wrangler kv namespace create REALSSA_KV
+  //   npx wrangler r2 bucket create realssa-media
   // ──────────────────────────────────────────────────────────────────────
-  "hyperdrive": [
-    {
-      "binding": "HYPERDRIVE",
-      "id": "realssa-neon-hyperdrive"
-    }
-  ],
-
-  // ──────────────────────────────────────────────────────────────────────
-  // R2 — object storage for article images, video thumbnails, media assets
-  // ──────────────────────────────────────────────────────────────────────
-  "r2_buckets": [
-    {
-      "binding": "REALSSA_R2",
-      "bucket_name": "realssa-media",
-      "preview_bucket_name": "realssa-media-preview"
-    }
-  ],
-
-  // ──────────────────────────────────────────────────────────────────────
-  // KV — fast-changing config, feature flags, live channel status cache
-  // ──────────────────────────────────────────────────────────────────────
-  "kv_namespaces": [
-    {
-      "binding": "REALSSA_KV",
-      "id": "realssa-kv-namespace",
-      "preview_id": "realssa-kv-namespace-preview"
-    }
-  ],
+  "vars": {
+    "API_ORIGIN": "https://api.realssanews.com.ng"
+  },
 
   // ──────────────────────────────────────────────────────────────────────
   // Queues — background jobs: RSS ingestion, notifications, push, crawler
