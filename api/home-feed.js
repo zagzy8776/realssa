@@ -116,6 +116,14 @@ const FEEDS = {
   jobs: [
     'https://weworkremotely.com/remote-jobs.rss',
     'https://reliefweb.int/jobs/rss.xml'
+  ],
+  // Education was missing from the homepage pool entirely, so the home feed
+  // could never surface it even though /api/news/education has feeds.
+  education: [
+    'https://www.myschoolgist.com/feed/',
+    'https://www.theguardian.com/education/rss',
+    'https://feeds.bbci.co.uk/news/education/rss.xml',
+    'https://news.google.com/rss/search?q=education%20students%20exams&hl=en&gl=NG&ceid=NG%3Aen'
   ]
 };
 

@@ -1128,6 +1128,8 @@ async function enrichArticlesWithReactions(articles, deviceId) {
 app.get('/api/articles', async (req, res) => {
   try {
     const deviceId = req.query.deviceId ? String(req.query.deviceId) : null;
+    const isCandidates = String(req.query.candidates || '') === '1';
+    const requestedCategory = req.query.category ? String(req.query.category).trim().toLowerCase() : null;
     const limit = Math.min(100, Math.max(10, parseInt(req.query.limit) || 50));
 
     // Get articles from JSON files (admin-posted)
@@ -1207,6 +1209,37 @@ app.get('/api/articles', async (req, res) => {
           articlesData.sort((a, b) => new Date(b.date) - new Date(a.date));
         }
 
+        // Group by category so home mixes Nigeria/World/Business/Tech/
+        // Education/Entertainment instead of being flooded by whichever
+        // category (usually sports) publishes most in the newest window.
+        const groupByCategory = (rows) => {
+          const groups = new Map();
+          for (const row of rows) {
+            const key = String(row.category || 'news').toLowerCase();
+            if (!groups.has(key)) groups.set(key, []);
+            groups.get(key).push(row);
+          }
+          return groups;
+        };
+
+        if (requestedCategory) {
+          // Category page (e.g. /education): only that category, newest first.
+          articlesData = articlesData.filter(a => String(a.category || '').toLowerCase() === requestedCategory);
+        } else if (isCandidates) {
+          // Homepage candidates: round-robin across categories so every
+          // section of the newsroom is represented, then the page cap.
+          const groups = groupByCategory(articlesData);
+          const mixed = [];
+          for (let offset = 0; mixed.length < articlesData.length; offset++) {
+            let progressed = false;
+            for (const group of groups.values()) {
+              if (group[offset]) { mixed.push(group[offset]); progressed = true; }
+            }
+            if (!progressed) break;
+          }
+          articlesData = mixed;
+        }
+
         // Apply requested limit
         articlesData = articlesData.slice(0, limit);
 
@@ -1253,8 +1286,30 @@ app.get('/api/articles', async (req, res) => {
     // the static welcome article.
     if (rssArticles.length === 0) {
       try {
-        const livePool = await fetchHomeLivePool(limit);
-        rssArticles = livePool.map(article => ({
+        // Pull a deeper live pool so category filtering / candidate mixing
+        // still has unseen items after the page-size slice.
+        const livePool = await fetchHomeLivePool(Math.max(limit * 4, 200));
+        let liveArticles = livePool;
+        if (requestedCategory) {
+          liveArticles = livePool.filter(a => String(a.category || '').toLowerCase() === requestedCategory);
+        } else if (isCandidates) {
+          const groups = new Map();
+          for (const a of livePool) {
+            const key = String(a.category || 'news').toLowerCase();
+            if (!groups.has(key)) groups.set(key, []);
+            groups.get(key).push(a);
+          }
+          const mixed = [];
+          for (let offset = 0; mixed.length < livePool.length; offset++) {
+            let progressed = false;
+            for (const group of groups.values()) {
+              if (group[offset]) { mixed.push(group[offset]); progressed = true; }
+            }
+            if (!progressed) break;
+          }
+          liveArticles = mixed;
+        }
+        rssArticles = liveArticles.slice(0, limit).map(article => ({
           ...article,
           source: article.source || 'rss-live',
           status: 'published',
