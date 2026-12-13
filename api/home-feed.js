@@ -359,20 +359,41 @@ module.exports = async function handler(req, res) {
     const isForYou = rawPath.startsWith('/api/feed/foryou');
     const candidates = String(req.query?.candidates || '') === '1';
     const limit = Math.min(Math.max(parseInt(req.query?.limit, 10) || (isForYou ? 20 : 20), 1), candidates ? 240 : 100);
-    const cursor = req.query?.cursor ? new Date(String(req.query.cursor)) : null;
+    const rawCursor = req.query?.cursor ? String(req.query.cursor) : '';
+    const cursorDate = rawCursor && !/^\d+$/.test(rawCursor) ? new Date(rawCursor) : null;
+    const cursorValid = cursorDate && !Number.isNaN(cursorDate.getTime());
+    const numericOffset = /^\d+$/.test(rawCursor) ? parseInt(rawCursor, 10) : 0;
     const exclude = new Set(String(req.query?.exclude || '').split(',').filter(Boolean));
 
-    let filtered = all.filter(a => !exclude.has(a.id));
-    if (cursor && !Number.isNaN(cursor.getTime())) {
-      filtered = filtered.filter(a => new Date(a.date).getTime() < cursor.getTime());
+    let page;
+    let nextCursor;
+    if (candidates) {
+      // Candidates mode paginates the balanced pool by numeric offset.
+      // Older clients send an ISO date cursor instead: map it to the first
+      // balanced item older than that date so pagination still advances
+      // (parseInt on an ISO string previously collapsed every page to 1).
+      const balanced = balancedCandidates(all);
+      let start = numericOffset;
+      if (cursorValid) {
+        const idx = balanced.findIndex(a => new Date(a.date).getTime() < cursorDate.getTime());
+        start = idx === -1 ? balanced.length : idx;
+      }
+      page = [];
+      let consumed = 0;
+      for (let i = start; i < balanced.length && page.length < limit; i++) {
+        consumed = i - start + 1;
+        if (!exclude.has(balanced[i].id)) page.push(balanced[i]);
+      }
+      const hasUnseenMore = balanced.slice(start + consumed).some(a => !exclude.has(a.id));
+      nextCursor = hasUnseenMore ? String(start + consumed) : null;
+    } else {
+      let filtered = all.filter(a => !exclude.has(a.id));
+      if (cursorValid) {
+        filtered = filtered.filter(a => new Date(a.date).getTime() < cursorDate.getTime());
+      }
+      page = filtered.slice(0, limit);
+      nextCursor = page.length === limit && filtered.length > limit ? page[page.length - 1].date : null;
     }
-
-    const offset = candidates ? Math.max(0, parseInt(String(req.query?.cursor || '0'), 10) || 0) : 0;
-    const pool = candidates ? balancedCandidates(all) : filtered;
-    const page = pool.slice(offset, offset + limit).filter(a => !exclude.has(a.id));
-    const nextCursor = candidates
-      ? (offset + limit < pool.length ? String(offset + limit) : null)
-      : (page.length === limit && filtered.length > limit ? page[page.length - 1].date : null);
 
     res.setHeader('Cache-Control', (isForYou || forceFresh) ? 'private, no-store' : 'public, s-maxage=30, stale-while-revalidate=60');
     if (isForYou) {

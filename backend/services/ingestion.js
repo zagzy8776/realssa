@@ -747,7 +747,7 @@ async function ingestAllFeeds(pool, rssParser, targetCategory = null) {
       coldestWorld = worldCategories.filter(c => coldSlugs.has(c.category));
     } catch (e) {
       console.warn('feed_schedule query failed, falling back to random world pick:', e.message);
-      coldestWorld = worldCategories.sort(() => 0.5 - Math.random()).slice(0, 6);
+      coldestWorld = worldCategories.sort(() => 0.5 - Math.random()).slice(0, 25);
     }
 
 
@@ -770,8 +770,10 @@ async function ingestAllFeeds(pool, rssParser, targetCategory = null) {
   const cycleIndex = Math.floor(Date.now() / (20 * 60 * 1000));
   for (const { category, feeds, videoFeeds } of categoriesToFetch) {
     // Pull a rotating window of feeds per cycle so the DB stays lean while covering all feeds over time.
-    const feedWindow = 20;
-    const videoWindow = 5;
+    // Widened from 20/5: the homepage hit "end of feed" while 577 world
+    // feeds sat uningested. Env-tunable without a redeploy.
+    const feedWindow = Math.max(1, parseInt(process.env.INGEST_FEED_WINDOW || '60', 10) || 60);
+    const videoWindow = Math.max(1, parseInt(process.env.INGEST_VIDEO_WINDOW || '12', 10) || 12);
 
     const feedList = feeds || [];
     let pickedFeeds;

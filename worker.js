@@ -42,7 +42,9 @@ async function proxyToBackend(request, env, url) {
 async function handleCronRssIngestion(env) {
   console.log('[Cron] RSS ingestion starting...');
   try {
-    const categories = ['nigerian-news', 'world', 'sports'];
+    // All fast-cron categories (matches cronIngestionFast.js FEEDS) — was 3,
+// which starved ghana/kenya/south-africa/uk/usa/crypto/etc. entirely.
+const categories = ['nigerian-news', 'ghana', 'kenya', 'south-africa', 'uk', 'usa', 'world', 'crypto', 'culture', 'entertainment', 'sports', 'business', 'tech', 'jobs', 'lifestyle', 'science', 'leisure', 'education'];
     if (env.REALSSA_QUEUE) {
       for (const category of categories) await env.REALSSA_QUEUE.send({ type: 'rss-ingest', category, timestamp: new Date().toISOString() });
       console.log('[Cron] RSS ingestion jobs enqueued');
@@ -65,7 +67,7 @@ async function handleEnqueueJob(env, request) {
     const body = await request.json().catch(() => ({}));
     const type = String(body.type || '').trim();
     const category = String(body.category || '').trim().toLowerCase();
-    if (type !== 'rss-ingest' || !['nigerian-news', 'world', 'sports'].includes(category)) return json(400, { error: 'Only Nigerian, world, and sports RSS ingestion jobs are supported' });
+    if (type !== 'rss-ingest' || !['nigerian-news', 'ghana', 'kenya', 'south-africa', 'uk', 'usa', 'world', 'crypto', 'culture', 'entertainment', 'sports', 'business', 'tech', 'jobs', 'lifestyle', 'science', 'leisure', 'education'].includes(category)) return json(400, { error: 'Unsupported RSS ingestion category' });
     await env.REALSSA_QUEUE.send({ type, category, timestamp: new Date().toISOString() });
     return json(202, { ok: true, queued: true, type, category });
   } catch (e) { return json(500, { error: 'Failed to enqueue job', detail: e.message }); }

@@ -211,10 +211,18 @@ module.exports=async function handler(req,res){
     else articles=await collect(category);
     const requested=Number(req.query?.limit||100);
     const limit=Math.min(Math.max(Number.isFinite(requested)?requested:100,1),200);
-    const result=articles.slice(0,limit);
+    // Cursor/exclude paging (was: always the first page, repeated forever).
+    const _cursor=req.query?.cursor?new Date(String(req.query.cursor)):null;
+    const _exclude=new Set(String(req.query?.exclude||'').split(',').filter(Boolean));
+    let _pool=articles;
+    if(_cursor&&!Number.isNaN(_cursor.getTime())) _pool=_pool.filter(a=>new Date(a.published_at||a.date).getTime()<_cursor.getTime());
+    if(_exclude.size) _pool=_pool.filter(a=>!_exclude.has(a.id)&&!_exclude.has(a.external_link));
+    const result=_pool.slice(0,limit);
+    articles=_pool;
     res.setHeader('Cache-Control','public, s-maxage=60, stale-while-revalidate=300');
     if(isLegacy) return res.status(200).json(result);
-    return res.status(200).json({articles:result,nextCursor:null,hasMore:result.length<articles.length,source:'rss-live-network',category:category||(isForYou?'foryou':'latest'),totalAvailable:articles.length});
+    const _more = result.length < articles.length;
+return res.status(200).json({articles:result,nextCursor:_more?result[result.length-1]?.date:null,hasMore:_more,source:'rss-live-network',category:category||(isForYou?'foryou':'latest'),totalAvailable:articles.length});
   }catch(error){
     console.error('[Vercel News] handler failed:',error);
     const isLegacy=/^\/news-feed\/?$/i.test(String(req.url||'').split('?')[0]);

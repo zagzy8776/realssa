@@ -2369,10 +2369,19 @@ const fetchRSSFeeds = async (feeds) => {
 // parallel, deduped, newest first. Used whenever the DB is empty, the DB
 // query fails, or no DATABASE_URL is configured.
 async function fetchHomeLivePool(limit = 120) {
+  // Widened from 4+4+3 sampled feeds: the live pool is the homepage when Neon
+  // is empty, so it must see the full registry (still TTL-cached + parallel).
   const pools = await Promise.allSettled([
-    fetchLiveArticles(nigerianFeeds.slice(0, 4), { category: 'nigerian-news' }),
-    fetchLiveArticles(worldFeeds.filter(u => !/variety|rollingstone|theverge|wired|espn|coindesk|cointelegraph|gamespot|pcgamer|kotaku|businessoffashion|fashionista|wwd/i.test(u)).slice(0, 4), { category: 'world' }),
-    fetchLiveArticles(sportsFeeds.slice(0, 3), { category: 'sports' }),
+    fetchLiveArticles(nigerianFeeds, { category: 'nigerian-news' }),
+    fetchLiveArticles(worldFeeds.filter(u => !/variety|rollingstone|theverge|wired|espn|coindesk|cointelegraph|gamespot|pcgamer|kotaku|businessoffashion|fashionista|wwd/i.test(u)), { category: 'world' }),
+    fetchLiveArticles(sportsFeeds, { category: 'sports' }),
+    fetchLiveArticles(ghanaFeeds, { category: 'ghana' }),
+    fetchLiveArticles(kenyaFeeds, { category: 'kenya' }),
+    fetchLiveArticles(southAfricaFeeds, { category: 'south-africa' }),
+    fetchLiveArticles(techFeeds, { category: 'tech' }),
+    fetchLiveArticles(businessFeeds, { category: 'business' }),
+    fetchLiveArticles(cultureFeeds, { category: 'culture' }),
+    fetchLiveArticles(entertainmentFeeds, { category: 'entertainment' }),
   ]);
   const seen = new Set();
   const merged = [];
@@ -3452,13 +3461,16 @@ app.get('/api/feed/foryou', async (req, res) => {
 
     if (!process.env.DATABASE_URL || !pool) {
       // No DB configured: serve the live RSS pool instead of an empty feed.
-      const livePool = await fetchHomeLivePool(limit).catch(() => []);
+      // Pull a deeper pool than the page size so exclude/cursor filtering
+      // cannot falsely declare the end (the old code sliced first).
+      const livePool = await fetchHomeLivePool(Math.max(limit * 4, 480)).catch(() => []);
       let live = livePool;
       if (excludeIds.length) live = live.filter(a => !excludeIds.includes(a.id) && !excludeIds.includes(a.externalLink));
       if (cursor) live = live.filter(a => new Date(a.date).getTime() < new Date(cursor).getTime());
       const pageItems = live.slice(0, limit);
-      const nextCursor = pageItems.length === limit ? pageItems[pageItems.length - 1].date : null;
-      return res.json({ articles: pageItems, nextCursor });
+      const hasMore = live.length > limit;
+      const nextCursor = hasMore && pageItems.length ? pageItems[pageItems.length - 1].date : null;
+      return res.json({ articles: pageItems, nextCursor, hasMore });
     }
 
     // Fetch this device's category affinity scores
@@ -3488,7 +3500,9 @@ app.get('/api/feed/foryou', async (req, res) => {
       params.push(...excludeIds);
     }
 
-    params.push(limit);
+    // Fetch one extra row so hasMore is truthful (the old
+    // "length === limit" test declared the end after any short page).
+    params.push(limit + 1);
     const limitParam = `$${params.length}`;
 
     // Build ORDER BY: if device has affinities, boost preferred categories
@@ -3526,7 +3540,8 @@ app.get('/api/feed/foryou', async (req, res) => {
       params
     );
 
-    let articles = rows.rows.map(r => ({
+    const hadMoreInDb = rows.rows.length > limit;
+    let articles = rows.rows.slice(0, limit).map(r => ({
       id: r.id,
       title: r.title,
       excerpt: r.excerpt,
@@ -3545,9 +3560,10 @@ app.get('/api/feed/foryou', async (req, res) => {
     // an empty personalized feed.
     if (articles.length === 0) {
       try {
-        let livePool = await fetchHomeLivePool(Math.max(limit, 120));
+        let livePool = await fetchHomeLivePool(Math.max(limit * 4, 480));
         if (excludeIds.length) livePool = livePool.filter(a => !excludeIds.includes(a.id) && !excludeIds.includes(a.externalLink));
         if (cursor) livePool = livePool.filter(a => new Date(a.date).getTime() < new Date(cursor).getTime());
+        var livePoolLeftover = livePool.length;
         articles = livePool.slice(0, limit).map(article => ({
           ...article,
           externalLink: article.externalLink || article.external_link || article.link,
@@ -3560,20 +3576,44 @@ app.get('/api/feed/foryou', async (req, res) => {
       }
     }
 
-    // nextCursor = published_at of the last article returned
-    const nextCursor = articles.length === limit
+    // nextCursor = published_at of the last article returned. Never declare
+    // the end while the live pool still has unseen stories (the DB-empty end
+    // is what bounced readers to Google). Wrap to the newest once exhausted
+    // so a morning-to-night scroll keeps serving fresh items.
+    let nextCursor = (hadMoreInDb || articles.length === limit || (typeof livePoolLeftover === 'number' && livePoolLeftover > articles.length)) && articles.length
       ? articles[articles.length - 1].date
       : null;
+    let hasMore = Boolean(nextCursor);
+    if (!hasMore && articles.length) {
+      try {
+        const liveExtra = await fetchHomeLivePool(Math.max(limit * 4, 480));
+        const seenIds = new Set([...excludeIds, ...articles.map(a => a.id), ...articles.map(a => a.externalLink).filter(Boolean), ...articles.map(a => a.external_link).filter(Boolean)]);
+        const unseen = liveExtra.filter(a => !seenIds.has(a.id) && !seenIds.has(a.externalLink) && !seenIds.has(a.external_link));
+        if (unseen.length) {
+          articles = [...articles, ...unseen.slice(0, limit - articles.length)];
+          nextCursor = articles[articles.length - 1].date;
+          hasMore = true;
+        }
+      } catch (_) {}
+    }
 
     res.setHeader('Cache-Control', 'no-store'); // Never cache — feed must be unique per device
-    res.json({ articles, nextCursor });
+    res.json({ articles, nextCursor, hasMore });
   } catch (err) {
     console.error('[ForYou Feed] Error:', err.message);
+    const excludeIds = req.query.exclude
+      ? String(req.query.exclude).split(',').map(s => s.trim()).filter(Boolean)
+      : [];
+    const limit = Math.min(250, Math.max(1, parseInt(req.query.limit, 10) || 100));
+    const cursor = req.query.cursor ? String(req.query.cursor) : null;
     try {
-      const fallbackPool = await fetchHomeLivePool(limit);
-      const fb = fallbackPool.filter(a => !excludeIds.includes(a.id) && !excludeIds.includes(a.externalLink)).slice(0, limit);
-      const fbCursor = fb.length === limit ? fb[fb.length - 1].date : null;
-      return res.json({ articles: fb, nextCursor: fbCursor });
+      const fallbackPool = await fetchHomeLivePool(Math.max(limit * 4, 480));
+      let fbAll = fallbackPool.filter(a => !excludeIds.includes(a.id) && !excludeIds.includes(a.externalLink));
+      if (cursor) fbAll = fbAll.filter(a => new Date(a.date).getTime() < new Date(cursor).getTime());
+      const fb = fbAll.slice(0, limit);
+      const fbHasMore = fbAll.length > limit;
+      const fbCursor = fbHasMore && fb.length ? fb[fb.length - 1].date : null;
+      return res.json({ articles: fb, nextCursor: fbCursor, hasMore: fbHasMore });
     } catch (_) {
       return res.status(503).json({ error: 'News feed temporarily unavailable', retryable: true });
     }

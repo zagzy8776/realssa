@@ -302,7 +302,10 @@ const Index = () => {
 
   // load more articles from the cursor-based /api/feed/foryou endpoint
   const loadMoreFeed = useCallback(async () => {
-    if (feedLoadingMore || !feedHasMore) return;
+    // Manual "Load more" button may fire even when the last cursor expired:
+    // drop the stale cursor and re-fetch from the top instead of dead-ending.
+    if (feedLoadingMore) return;
+    if (!feedHasMore && !feedCursor) return;
     setFeedLoadingMore(true);
     setFeedLoadError(false);
     try {
@@ -310,7 +313,7 @@ const Index = () => {
       const excludeList = Array.from(seenFeedIds.current).slice(-100).join(',');
       const params = new URLSearchParams({ limit: '250', candidates: '1' });
       if (deviceId) params.set('deviceId', deviceId);
-      if (feedCursor) params.set('cursor', feedCursor);
+      if (feedCursor && feedHasMore) params.set('cursor', feedCursor);
       if (excludeList) params.set('exclude', excludeList);
       const res = await fetch(apiUrl(`/api/feed/foryou?${params.toString()}`));
       if (!res.ok) throw new Error('feed failed');
@@ -323,8 +326,26 @@ const Index = () => {
       // Preserve the existing order while ranking the next unseen batch.
       const ranked = rankFeed(incoming, getReaderProfile());
       setAllArticles(prev => [...prev, ...ranked]);
-      setFeedCursor(data.nextCursor || null);
-      setFeedHasMore(!!data.nextCursor);
+      const lastIncoming = ranked[ranked.length - 1];
+      if (data.hasMore === true) {
+        // Trust the server's explicit flag and cursor. Homepage candidates
+        // mode returns a numeric offset; echoing that offset back is what
+        // advances pagination instead of re-serving the first page.
+        setFeedCursor(data.nextCursor || (lastIncoming?.date ? new Date(lastIncoming.date).toISOString() : feedCursor));
+        setFeedHasMore(true);
+      } else if (data.hasMore === false) {
+        // Server says the live pool is exhausted right now. Keep the feed
+        // scrollable: a fresh pull (cursor dropped) can still yield unseen
+        // live items because the seen-set filters repeats.
+        setFeedCursor(null);
+        setFeedHasMore(false);
+      } else {
+        // Older response shape (cursor only). A full page implies more.
+        const pageSize = (data.articles || []).length;
+        const nextCursor = data.nextCursor || (pageSize >= 50 && lastIncoming?.date ? new Date(lastIncoming.date).toISOString() : null);
+        setFeedCursor(nextCursor);
+        setFeedHasMore(Boolean(nextCursor));
+      }
       if (!incoming.length && data.nextCursor) setFeedLoadError(true);
     } catch (error) {
       console.error('[Homepage infinite scroll] Failed to load next page:', error);
@@ -682,10 +703,15 @@ const Index = () => {
                         Couldn't load more stories — tap to retry
                       </button>
                     )}
-                    {!feedHasMore && !feedLoadingMore && !feedLoadError && allArticles.length > 0 && visibleCount >= allArticles.length && (
-                      <p className="text-sm text-muted" style={{ color: 'var(--nr-text-muted)' }}>
-                        You've reached the end. Fresh stories coming soon!
-                      </p>
+                    {!feedLoadingMore && !feedLoadError && allArticles.length > 0 && visibleCount >= allArticles.length && (
+                      <button
+                        type="button"
+                        onClick={loadMoreFeed}
+                        className="mt-3 rounded-full border px-4 py-2 text-sm font-medium"
+                        style={{ borderColor: 'var(--nr-amber)', color: 'var(--nr-amber)' }}
+                      >
+                        Load more stories
+                      </button>
                     )}
                   </div>
                 </div>

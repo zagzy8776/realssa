@@ -17,8 +17,10 @@ const Parser = require('rss-parser');
 
 const BRAND_FALLBACK_IMAGE = 'https://realssanews.com.ng/logo.png';
 const DEFAULT_TTL_MS = 5 * 60 * 1000;
-const MAX_FEEDS = 6;
-const MAX_ITEMS_PER_FEED = 20;
+// Env-tunable: the old hard cap of 6 starved every DB-empty read path.
+// Default 18 parallel feeds is still cheap (8s timeout, TTL-cached).
+const MAX_FEEDS = Math.max(1, parseInt(process.env.LIVE_RSS_MAX_FEEDS || '18', 10) || 18);
+const MAX_ITEMS_PER_FEED = 25;
 
 const parser = new Parser({
   timeout: 8000,

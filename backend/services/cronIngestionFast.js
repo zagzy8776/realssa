@@ -12,8 +12,9 @@ const { conditionalHeaders, recordValidators } = require('./conditionalFeedFetch
 // Keep this path bounded: parallel feed fetch → bulk insert → return.
 // Heavy AI enrichment stays on summarize / worker paths.
 
-const ITEMS_PER_FEED = 18;
-const MAX_FEEDS_PER_RUN = 6;
+// Env-tunable: the old 6-feed window left most registered feeds uningested.
+const ITEMS_PER_FEED = Math.max(1, parseInt(process.env.CRON_ITEMS_PER_FEED || '25', 10) || 25);
+const MAX_FEEDS_PER_RUN = Math.max(1, parseInt(process.env.CRON_MAX_FEEDS_PER_RUN || '40', 10) || 40);
 const FEED_TIMEOUT_MS = 5000;
 
 const FEEDS = {
