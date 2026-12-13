@@ -8,6 +8,7 @@ import { Link } from "react-router-dom";
 import { Sparkles } from "lucide-react";
 import { apiUrl } from "@/lib/api-base";
 import { rankFeed, getReaderProfile } from "@/lib/feedRanking";
+import { filterForYouCandidates } from "@/lib/feedDiversity";
 
 type Article = {
   id: string;
@@ -40,7 +41,7 @@ export default function ForYouRail({ excludeIds = [] }: ForYouRailProps) {
         const data = await res.json();
         const rows: Article[] = Array.isArray(data) ? data : data.articles || [];
         // Personalise client-side — server response is shared/edge-cached.
-        const picked = rankFeed(rows, getReaderProfile()).slice(0, 6);
+        const picked = rankFeed(filterForYouCandidates(rows, excludeIds), getReaderProfile()).slice(0, 6);
         if (!cancelled) setArticles(picked);
       } catch { /* band hidden on failure */ }
     })();

@@ -24,6 +24,7 @@ import { Input } from "@/components/ui/input";
 import { ShieldCheck, ShieldAlert, Users } from "lucide-react";
 import { ArrowLeft, Share2, Facebook, Twitter, Mail, Copy, Heart, MessageCircle, Send, ExternalLink } from "lucide-react";
 import { trackArticleRead } from "@/lib/userPreferences";
+import { trackModuleEvent } from "@/lib/preferences";
 import { useEventHaptics } from "@/hooks/useEventHaptics";
 import MovieRail from "@/components/MovieRail";
 import ProphecyCard from "@/components/ProphecyCard";
@@ -220,8 +221,18 @@ const ArticlePage = () => {
       if (!response.ok) throw new Error('Reader unavailable');
       const data = await response.json();
       if (!controller.signal.aborted) {
-        if ((data.contentKind === 'summary' || data.contentKind === 'quick-summary') && data.content) setReaderContent(data.content);
-        else setParseError(true);
+        if ((data.contentKind === 'summary' || data.contentKind === 'quick-summary') && data.content) {
+          setReaderContent(data.content);
+        } else {
+          setParseError(true);
+        }
+        if (data.telemetry) {
+          trackModuleEvent('reader_summary', 'complete', {
+            section: data.telemetry.kind || 'unknown',
+            summaryLatencyMs: data.telemetry.latencyMs,
+            summaryCache: Boolean(data.telemetry.cache),
+          });
+        }
       }
     }).catch(() => {
       if (!controller.signal.aborted) setParseError(true);

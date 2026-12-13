@@ -24,6 +24,13 @@ function escapeHtml(value) {
 }
 
 module.exports = async function handler(req, res) {
+  const startedAt = Date.now();
+  function summaryTelemetry(kind, extra = {}) {
+    // The reader is also used by server-to-server callers. Do not couple its
+    // response path to the browser beacon/database telemetry transport.
+    // Metadata is returned to the client for its existing module-event path.
+    return { kind, latencyMs: Date.now() - startedAt, ...extra };
+  }
   if (req.method === 'OPTIONS') {
     res.status(204).end();
     return;
@@ -43,18 +50,21 @@ module.exports = async function handler(req, res) {
     }
     if (body.mode !== 'summary') return sendJson(res, 200, payload);
     if (payload.contentKind === 'summary') {
-      return sendJson(res, 200, { ...payload, excerpt: payload.textContent.slice(0, 240), byline: 'RealSSA' });
+      const telemetry = summaryTelemetry('full-summary', { cache: true });
+      return sendJson(res, 200, { ...payload, excerpt: payload.textContent.slice(0, 240), byline: 'RealSSA', telemetry });
     }
     // Never discard useful publisher/RSS text. The client can render this as a
     // clearly labelled quick summary while a later retry or background job
     // produces the fully rewritten RealSSA report.
     if (payload.content && payload.textContent) {
+      const telemetry = summaryTelemetry('quick-summary', { cache: false });
       return sendJson(res, 200, {
         ...payload,
         contentKind: 'quick-summary',
         summaryPending: true,
         byline: 'RealSSA quick summary',
         retryable: true,
+        telemetry,
       });
     }
     return sendJson(res, 200, {

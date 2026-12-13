@@ -14,6 +14,59 @@ const FALLBACK_NEWS_URLS = [
   'https://www.myjoyonline.com/feed/',
 ];
 
+function normalizeTitle(value) {
+  return String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function titleTokens(value) {
+  return new Set(normalizeTitle(value).split(' ').filter(token => token.length > 3));
+}
+
+function tokenOverlap(a, b) {
+  const left = titleTokens(a);
+  const right = titleTokens(b);
+  if (!left.size || !right.size) return 0;
+  let shared = 0;
+  for (const token of left) if (right.has(token)) shared += 1;
+  return shared / Math.max(1, Math.min(left.size, right.size));
+}
+
+function scoreMomentum(item, now = Date.now()) {
+  const published = Date.parse(item.published_at || item.date || '') || now;
+  const ageHours = Math.max(0, (now - published) / 3600000);
+  const freshness = Math.max(0, 36 - ageHours) / 6;
+  const regions = Number(item.regionCount || item.geoCount || 1);
+  const sources = Number(item.sourceCount || 1);
+  const engagement = Math.min(20, Number(item.views || 0) / 25 + Number(item.reactions || 0) * 2);
+  return freshness + Math.min(8, Math.max(0, regions - 1) * 2) + Math.min(6, Math.max(0, sources - 1) * 1.5) + engagement;
+}
+
+function rankTrending(items, now = Date.now()) {
+  const clusters = [];
+  for (const item of items) {
+    const matching = clusters.find(cluster => tokenOverlap(cluster.title, item.title) >= 0.65);
+    if (matching) {
+      matching.items.push(item);
+      matching.regions.add(item.country || item.geo || 'unknown');
+      matching.sources.add(item.source_name || item.source || item.author || 'unknown');
+    } else {
+      clusters.push({ title: item.title, items: [item], regions: new Set([item.country || item.geo || 'unknown']), sources: new Set([item.source_name || item.source || item.author || 'unknown']) });
+    }
+  }
+  return clusters
+    .map(cluster => {
+      const representative = [...cluster.items].sort((a, b) => Date.parse(b.published_at || b.date || '') - Date.parse(a.published_at || a.date || ''))[0];
+      return {
+        ...representative,
+        regionCount: cluster.regions.size,
+        sourceCount: cluster.sources.size,
+        clusterSize: cluster.items.length,
+        momentumScore: scoreMomentum({ ...representative, regionCount: cluster.regions.size, sourceCount: cluster.sources.size }, now),
+      };
+    })
+    .sort((a, b) => b.momentumScore - a.momentumScore || Date.parse(b.published_at || b.date || '') - Date.parse(a.published_at || a.date || ''));
+}
+
 const clean = (value, max = 1000) => String(value || '')
   .replace(/<!\[CDATA\[/gi, '')
   .replace(/\]\]>/g, '')
@@ -101,15 +154,9 @@ module.exports = async function handler(req, res) {
       articles = articles.concat(extra.flat());
     }
 
-    const seen = new Set();
-    articles = articles
-      .filter(item => {
-        const key = item.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-        if (!key || seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      })
-      .sort((a, b) => new Date(b.published_at) - new Date(a.published_at))
+    articles = articles.filter(item => normalizeTitle(item.title));
+
+    articles = rankTrending(articles)
       .slice(0, limit);
 
     res.setHeader('Cache-Control', 'public, s-maxage=120, stale-while-revalidate=600');
@@ -126,3 +173,6 @@ module.exports = async function handler(req, res) {
     return res.status(200).json({ articles: [], nextCursor: null, hasMore: false, source: 'error', error: error.message });
   }
 };
+
+module.exports.rankTrending = rankTrending;
+module.exports.scoreMomentum = scoreMomentum;

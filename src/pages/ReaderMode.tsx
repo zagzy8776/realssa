@@ -12,6 +12,7 @@ import ExternalArticleComments from "@/components/ExternalArticleComments";
 import DOMPurify from "dompurify";
 import { decodeHTMLEntities } from "@/lib/utils";
 import { useDwellTime } from "@/hooks/useDwellTime";
+import { trackModuleEvent } from "@/lib/preferences";
 
 interface ExtractedArticle {
   title: string;
@@ -110,6 +111,13 @@ const ReaderMode = () => {
         };
 
         if (!controller.signal.aborted) setArticle(resolved);
+        if (!controller.signal.aborted && data.telemetry) {
+          trackModuleEvent('reader_summary', 'complete', {
+            section: data.telemetry.kind || 'unknown',
+            summaryLatencyMs: data.telemetry.latencyMs,
+            summaryCache: Boolean(data.telemetry.cache),
+          });
+        }
       } catch (err) {
         if (controller.signal.aborted) return;
         console.error("ReaderMode extract error:", err);
