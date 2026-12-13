@@ -128,7 +128,7 @@ const FEED_TIMEOUT = 5000;
 // concurrency so a future registry merge cannot re-download the world.
 const MAX_FEEDS_PER_CATEGORY = Math.max(
   1,
-  Number.parseInt(process.env.MAX_FEEDS_PER_CATEGORY || '40', 10) || 40
+  Number.parseInt(process.env.MAX_FEEDS_PER_CATEGORY || '100', 10) || 100
 );
 const FEED_FETCH_CONCURRENCY = Math.max(
   1,

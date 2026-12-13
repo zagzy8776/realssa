@@ -84,7 +84,7 @@ try {
   const fs = require('fs');
   const path = require('path');
   const registry = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'backend', 'data', 'validated_feeds.json'), 'utf8'));
-  const MAX_PER_CAT = Math.max(1, Number.parseInt(process.env.MAX_FEEDS_PER_CATEGORY || '40', 10) || 40);
+  const MAX_PER_CAT = Math.max(1, Number.parseInt(process.env.MAX_FEEDS_PER_CATEGORY || '100', 10) || 100);
   for (const [cat, rows] of Object.entries(registry)) {
     const ok = (rows || []).filter(r => r && r.ok).map(r => r.finalUrl || r.url).filter(Boolean);
     if (ok.length) FEEDS[cat] = [...new Set([...ok, ...(FEEDS[cat] || [])])].slice(0, MAX_PER_CAT);

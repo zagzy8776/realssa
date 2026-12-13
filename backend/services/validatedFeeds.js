@@ -25,7 +25,7 @@ function loadValidatedFeeds() {
 // Env override: MAX_FEEDS_PER_CATEGORY (validated first, then incumbents).
 const MAX_FEEDS_PER_CATEGORY = Math.max(
   1,
-  Number.parseInt(process.env.MAX_FEEDS_PER_CATEGORY || '40', 10) || 40
+  Number.parseInt(process.env.MAX_FEEDS_PER_CATEGORY || '100', 10) || 100
 );
 
 // Merge validated URLs ahead of (and de-duplicated against) incumbent lists.
