@@ -20,6 +20,8 @@ import LoadingOverlay from "@/components/LoadingOverlay";
 import StoryGroupCard from "@/components/StoryGroupCard";
 import { Search, RefreshCw } from "lucide-react";
 import HomepageSportsHub from '@/components/HomepageSportsHub';
+import ShuffleFeed from '@/components/ShuffleFeed';
+import CategoryRail from '@/components/CategoryRail';
 import UtilityStrip from '@/components/UtilityStrip';
 import ForYouRail from '@/components/ForYouRail';
 import HomepageVideoHub from '@/components/HomepageVideoHub';
@@ -377,6 +379,8 @@ const Index = () => {
     if (activeFilter === 'nigeria') return allArticles.filter((a: any) => ['nigerian-news','nigeria','nigerian-politics','nigerian-business'].includes(a.category || ''));
     if (activeFilter === 'world') return allArticles.filter((a: any) => ['world','uk','usa','africa'].includes(a.category || ''));
     if (activeFilter === 'tech') return allArticles.filter((a: any) => ['tech','crypto','business'].includes(a.category || ''));
+    if (activeFilter === 'politics') return politicsArticles;
+    if (activeFilter === 'entertainment') return entertainmentArticles;
     return allArticles;
   };
 
@@ -393,6 +397,12 @@ const Index = () => {
     ...leadSideStories.map((article: any) => article.id),
     ...topStories.map((article: any) => article.id),
   ].filter(Boolean) as string[];
+
+  // Per-desk homepage rails. The Discover pool is sports-dominated, so each
+  // rail fetches its own endpoint (Politics = Nigerian politics via the
+  // Nigerian feed, filtered client-side) and hides itself if it's empty.
+  const politicsArticles = allArticles.filter((a: any) => a.category === 'nigerian-politics' || a.category === 'politics');
+  const entertainmentArticles = allArticles.filter((a: any) => ['entertainment', 'culture', 'nollywood'].includes(a.category || ''));
 
   // Sectioned homepage (not a river): one lead + three text rows per section.
   const byCategory = (cats: string[]) =>
@@ -514,6 +524,8 @@ const Index = () => {
             {[
               { key: "all", label: "All" },
               { key: "nigeria", label: "🇳🇬 Nigeria" },
+              { key: "politics", label: "🗳️ Politics" },
+              { key: "entertainment", label: "🎬 Entertainment" },
               { key: "sports", label: "⚽ Sports" },
               { key: "world", label: "🌍 World" },
               { key: "tech", label: "💻 Tech" },
@@ -594,6 +606,45 @@ const Index = () => {
         )}
 
         {/* Responsive live video hub — available on mobile and desktop */}
+        {/* ══ SHUFFLE — mixed categories, re-shuffled on every refresh ══ */}
+        <ShuffleFeed excludeIds={homepagePriorityIds} />
+
+        {/* ══ CATEGORY RAILS — politics & entertainment desks on the homepage ══ */}
+        <section className="mx-auto max-w-screen-xl px-3 py-2 sm:px-4" aria-label="Category desks">
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+            {politicsArticles.length > 0 ? (
+              <div className="min-w-0">
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <h3 className="text-sm font-extrabold uppercase tracking-wider text-white/85">🗳️ Politics</h3>
+                  <a href="/nigeria" className="shrink-0 text-xs font-bold text-amber-400 hover:text-amber-300">See all <span aria-hidden>→</span></a>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {politicsArticles.slice(0, 4).map((a: any) => (
+                    <NewsCard key={a.id} id={a.id} title={a.title} excerpt={a.excerpt || a.ai_summary || ''} category={a.category || 'politics'} image={getImage(a) || ''} readTime={a.readTime || a.read_time || '3 min read'} date={a.date || a.published_at || ''} externalLink={a.external_link || a.externalLink} storyHash={a.story_hash || a.storyHash} />
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <CategoryRail title="Politics" href="/nigeria" endpoint="/api/news/nigerian" icon="🗳️" excludeIds={homepagePriorityIds} />
+            )}
+            {entertainmentArticles.length > 0 ? (
+              <div className="min-w-0">
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <h3 className="text-sm font-extrabold uppercase tracking-wider text-white/85">🎬 Entertainment</h3>
+                  <a href="/entertainment" className="shrink-0 text-xs font-bold text-amber-400 hover:text-amber-300">See all <span aria-hidden>→</span></a>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {entertainmentArticles.slice(0, 4).map((a: any) => (
+                    <NewsCard key={a.id} id={a.id} title={a.title} excerpt={a.excerpt || a.ai_summary || ''} category={a.category || 'entertainment'} image={getImage(a) || ''} readTime={a.readTime || a.read_time || '3 min read'} date={a.date || a.published_at || ''} externalLink={a.external_link || a.externalLink} storyHash={a.story_hash || a.storyHash} />
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <CategoryRail title="Entertainment" href="/entertainment" endpoint="/api/news/entertainment" icon="🎬" excludeIds={homepagePriorityIds} />
+            )}
+          </div>
+        </section>
+
         <HomepageVideoHub />
 
         {/* ══ SECTIONS (not a river) + FOR YOU after two sections ══ */}
