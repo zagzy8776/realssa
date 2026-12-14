@@ -33,13 +33,13 @@ function Team({ name, crest, align = 'left' }: { name: string; crest?: string; a
   );
 }
 
-function MatchCard({ match, onWatch }: { match: FeedMatch; onWatch: (match: FeedMatch) => void }) {
+function MatchCard({ match, onOpen, onWatch }: { match: FeedMatch; onOpen: (match: FeedMatch) => void; onWatch: (match: FeedMatch) => void }) {
   const live = match.isLive;
   const finished = match.status === 'finished';
   const score = match.score && match.score !== 'vs' ? match.score : '—';
   const canWatch = live && (match.directSources.length > 0 || !!match.exactEmbedUrl);
   return (
-    <article className="group overflow-hidden rounded-2xl border border-white/[0.09] bg-[#111827] transition duration-300 hover:-translate-y-0.5 hover:border-amber-400/40 hover:shadow-xl hover:shadow-black/20">
+    <article role="button" tabIndex={0} onClick={() => onOpen(match)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") onOpen(match); }} className="group cursor-pointer overflow-hidden rounded-2xl border border-white/[0.09] bg-[#111827] transition duration-300 hover:-translate-y-0.5 hover:border-amber-400/40 hover:shadow-xl hover:shadow-black/20">
       <div className="flex items-center justify-between gap-3 border-b border-white/[0.07] px-4 py-3">
         <div className="min-w-0 truncate text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">{match.league || match.sport || 'Football'}</div>
         {live ? (
@@ -65,7 +65,7 @@ function MatchCard({ match, onWatch }: { match: FeedMatch; onWatch: (match: Feed
             <span className="truncate">{live ? (match.liveDetail || 'In progress') : finished ? 'Match completed' : formatKickoff(match.kickoff, match.time)}</span>
           </div>
           {canWatch ? (
-            <button type="button" onClick={() => onWatch(match)} className="inline-flex items-center gap-2 rounded-full bg-amber-400 px-4 py-2 text-xs font-extrabold text-slate-950 transition hover:bg-amber-300 active:scale-95"><PlayCircle className="h-4 w-4" /> Watch match</button>
+            <button type="button" onClick={(e) => { e.stopPropagation(); onWatch(match); }} className="inline-flex items-center gap-2 rounded-full bg-amber-400 px-4 py-2 text-xs font-extrabold text-slate-950 transition hover:bg-amber-300 active:scale-95"><PlayCircle className="h-4 w-4" /> Watch match</button>
           ) : live ? (
             <span className="text-[11px] text-slate-500">Live coverage · stream unavailable</span>
           ) : (
@@ -126,11 +126,18 @@ export default function Sports() {
   }, [matches, filter, search]);
 
   const openMatch = (match: FeedMatch) => {
+    navigate(`/sports/match/${encodeURIComponent(match.id)}`, {
+      state: { feedMatch: match },
+    });
+  };
+
+  const openWatch = (match: FeedMatch) => {
     navigate(`/cinema?match=${encodeURIComponent(match.id)}`, {
       state: { sportsMatch: {
         id: match.id, event: match.event, home: match.home, away: match.away,
         homeCrest: match.homeCrest, awayCrest: match.awayCrest,
         league: match.league, sport: match.sport, kickoff: match.kickoff,
+        exactEmbedUrl: match.exactEmbedUrl,
       } },
     });
   };
@@ -182,7 +189,7 @@ export default function Sports() {
 
         {loading ? <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{[1,2,3,4,5,6].map(i => <div key={i} className="h-48 animate-pulse rounded-2xl border border-white/5 bg-white/[0.04]" />)}</div> :
           error && matches.length === 0 ? <div className="rounded-2xl border border-red-400/20 bg-red-400/[0.06] p-6 text-sm text-red-200">{error}<button type="button" onClick={() => loadMatches(true)} className="ml-3 font-bold underline">Try again</button></div> :
-          visibleMatches.length ? <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{visibleMatches.map(match => <MatchCard key={match.id} match={match} onWatch={openMatch} />)}</div> :
+          visibleMatches.length ? <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{visibleMatches.map(match => <MatchCard key={match.id} match={match} onOpen={openMatch} onWatch={openWatch} />)}</div> :
           <div className="rounded-2xl border border-dashed border-white/10 bg-white/[0.025] px-6 py-14 text-center"><Trophy className="mx-auto h-8 w-8 text-slate-600" /><h3 className="mt-3 font-bold text-slate-200">No matches in this view</h3><p className="mt-1 text-sm text-slate-500">Try another filter or check back when fixtures are updated.</p></div>}
 
         <div className="mt-8 flex items-start gap-3 rounded-xl border border-white/[0.07] bg-white/[0.025] p-4 text-xs leading-5 text-slate-500"><Activity className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" /><p>Match information refreshes automatically. A Watch Match button appears only when the feed supplies a match-specific or direct playback source; we do not label a generic sports channel as the exact fixture.</p><ChevronRight className="mt-0.5 h-4 w-4 shrink-0" /></div>
