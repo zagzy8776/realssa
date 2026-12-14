@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Activity, PlayCircle, Radio, Trophy } from 'lucide-react';
 import { apiUrl } from '@/lib/api-base';
 import { normalizeFeedMatches, type FeedMatch } from '@/lib/sportsMatchNormalize';
+import CrestImage from '@/components/CrestImage';
 
 export default function HomepageLiveFootball() {
   const [matches, setMatches] = useState<FeedMatch[]>([]);
@@ -97,7 +98,7 @@ export default function HomepageLiveFootball() {
               </div>
               <div className="relative flex items-center gap-2">
                 <div className="flex min-w-0 flex-1 flex-col items-center gap-2 text-center">
-                  {match.homeCrest ? <img src={match.homeCrest} alt="" className="h-9 w-9 object-contain" loading="lazy" /> : <Trophy className="h-8 w-8 text-muted-foreground" />}
+                  <CrestImage src={match.homeCrest} imgClassName="h-9 w-9 object-contain" iconClassName="h-8 w-8 text-muted-foreground" />
                   <span className="line-clamp-2 text-xs font-bold">{match.home || match.event || 'Home'}</span>
                 </div>
                 <div className="min-w-[74px] text-center">
@@ -105,7 +106,7 @@ export default function HomepageLiveFootball() {
                   <span className="mt-1 block text-[9px] font-semibold uppercase tracking-wider text-muted-foreground">Score</span>
                 </div>
                 <div className="flex min-w-0 flex-1 flex-col items-center gap-2 text-center">
-                  {match.awayCrest ? <img src={match.awayCrest} alt="" className="h-9 w-9 object-contain" loading="lazy" /> : <Trophy className="h-8 w-8 text-muted-foreground" />}
+                  <CrestImage src={match.awayCrest} imgClassName="h-9 w-9 object-contain" iconClassName="h-8 w-8 text-muted-foreground" />
                   <span className="line-clamp-2 text-xs font-bold">{match.away || 'Away'}</span>
                 </div>
               </div>

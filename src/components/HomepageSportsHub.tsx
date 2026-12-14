@@ -7,6 +7,7 @@ import {
 import { apiUrl } from '@/lib/api-base';
 import { useWeather } from '@/hooks/useWeather';
 import { normalizeFeedMatches, type FeedMatch } from '@/lib/sportsMatchNormalize';
+import CrestImage from '@/components/CrestImage';
 
 /**
  * HomepageSportsHub — Google-style sports + weather section for the homepage.
@@ -120,7 +121,7 @@ function LiveMatchCard({ match }: { match: FeedMatch }) {
       </div>
       <div className="relative flex items-center gap-3">
         <div className="flex min-w-0 flex-1 flex-col items-center gap-1.5 text-center">
-          {match.homeCrest ? <img src={match.homeCrest} alt="" className="h-8 w-8 object-contain" loading="lazy" /> : <Trophy className="h-7 w-7 text-slate-600" />}
+          <CrestImage src={match.homeCrest} imgClassName="h-8 w-8 object-contain" iconClassName="h-7 w-7 text-slate-600" />
           <span className="line-clamp-2 text-xs font-bold text-white">{match.home || match.event || 'Home'}</span>
         </div>
         <div className="min-w-[56px] text-center">
@@ -128,7 +129,7 @@ function LiveMatchCard({ match }: { match: FeedMatch }) {
           <span className="mt-0.5 block text-[9px] font-semibold uppercase tracking-wider text-slate-500">Score</span>
         </div>
         <div className="flex min-w-0 flex-1 flex-col items-center gap-1.5 text-center">
-          {match.awayCrest ? <img src={match.awayCrest} alt="" className="h-8 w-8 object-contain" loading="lazy" /> : <Trophy className="h-7 w-7 text-slate-600" />}
+          <CrestImage src={match.awayCrest} imgClassName="h-8 w-8 object-contain" iconClassName="h-7 w-7 text-slate-600" />
           <span className="line-clamp-2 text-xs font-bold text-white">{match.away || 'Away'}</span>
         </div>
       </div>
@@ -155,12 +156,12 @@ function UpcomingCard({ match }: { match: FeedMatch }) {
       </div>
       <div className="flex items-center gap-2">
         <div className="flex min-w-0 flex-1 flex-col items-center gap-1 text-center">
-          {match.homeCrest ? <img src={match.homeCrest} alt="" className="h-7 w-7 object-contain" loading="lazy" /> : <Trophy className="h-6 w-6 text-slate-600" />}
+          <CrestImage src={match.homeCrest} imgClassName="h-7 w-7 object-contain" iconClassName="h-6 w-6 text-slate-600" />
           <span className="line-clamp-2 text-[11px] font-bold text-white">{match.home || match.event || 'Home'}</span>
         </div>
         <span className="min-w-[28px] text-center text-lg font-black text-slate-500">VS</span>
         <div className="flex min-w-0 flex-1 flex-col items-center gap-1 text-center">
-          {match.awayCrest ? <img src={match.awayCrest} alt="" className="h-7 w-7 object-contain" loading="lazy" /> : <Trophy className="h-6 w-6 text-slate-600" />}
+          <CrestImage src={match.awayCrest} imgClassName="h-7 w-7 object-contain" iconClassName="h-6 w-6 text-slate-600" />
           <span className="line-clamp-2 text-[11px] font-bold text-white">{match.away || 'Away'}</span>
         </div>
       </div>
