@@ -72,8 +72,39 @@ function WeatherCard({ weather, loading }: { weather: ReturnType<typeof useWeath
 }
 
 // ── Live Match Card ──
+// Some live rows are broadcaster channels, not fixtures (Sky Sports F1,
+// Willow, RedZone, …): home/away are null and there's no score. Show those as
+// a "live channel" card — event title + Watch — instead of fake "Home/Away".
 function LiveMatchCard({ match }: { match: FeedMatch }) {
   const canWatch = match.directSources.length > 0 || !!match.exactEmbedUrl;
+  const channelName = match.event || match.league || match.sport || 'Live channel';
+  if (!match.home && !match.away) {
+    return (
+      <Link
+        to={`/cinema?match=${encodeURIComponent(match.id)}`}
+        state={{ sportsMatch: { id: match.id, event: match.event, home: match.home, away: match.away, homeCrest: match.homeCrest, awayCrest: match.awayCrest, league: match.league, sport: match.sport, kickoff: match.kickoff, exactEmbedUrl: match.exactEmbedUrl } }}
+        className="group relative flex w-[260px] shrink-0 snap-start flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#111827] p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-amber-400/40 hover:shadow-xl hover:shadow-black/20"
+      >
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-red-500/10 via-transparent to-amber-500/10 opacity-0 transition-opacity group-hover:opacity-100" />
+        <div className="relative mb-3 flex items-center justify-between">
+          <span className="truncate text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400">{match.sport || 'Live'}</span>
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-red-500/15 px-2 py-0.5 text-[9px] font-extrabold uppercase text-red-400">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-500" />Live
+          </span>
+        </div>
+        <div className="relative flex flex-1 flex-col items-center justify-center gap-2 py-2 text-center">
+          <Play className="h-10 w-10 text-red-400" />
+          <span className="line-clamp-2 text-sm font-extrabold text-white">{channelName}</span>
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">{match.league || match.sport || 'Live channel'}</span>
+        </div>
+        <div className="relative mt-3 flex items-center justify-between border-t border-white/[0.07] pt-3">
+          <span className="inline-flex items-center gap-1.5 text-[10px] text-slate-400"><Activity className="h-3 w-3" /> Match centre</span>
+          {canWatch ? <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-amber-400"><Play className="h-3.5 w-3.5" /> Watch</span>
+            : <span className="text-[11px] font-semibold text-slate-500">Follow</span>}
+        </div>
+      </Link>
+    );
+  }
   return (
     <Link
       to={`/cinema?match=${encodeURIComponent(match.id)}`}
@@ -90,7 +121,7 @@ function LiveMatchCard({ match }: { match: FeedMatch }) {
       <div className="relative flex items-center gap-3">
         <div className="flex min-w-0 flex-1 flex-col items-center gap-1.5 text-center">
           {match.homeCrest ? <img src={match.homeCrest} alt="" className="h-8 w-8 object-contain" loading="lazy" /> : <Trophy className="h-7 w-7 text-slate-600" />}
-          <span className="line-clamp-2 text-xs font-bold text-white">{match.home || 'Home'}</span>
+          <span className="line-clamp-2 text-xs font-bold text-white">{match.home || match.event || 'Home'}</span>
         </div>
         <div className="min-w-[56px] text-center">
           <span className="block font-mono text-2xl font-black tabular-nums text-white">{match.score || '—'}</span>
@@ -125,7 +156,7 @@ function UpcomingCard({ match }: { match: FeedMatch }) {
       <div className="flex items-center gap-2">
         <div className="flex min-w-0 flex-1 flex-col items-center gap-1 text-center">
           {match.homeCrest ? <img src={match.homeCrest} alt="" className="h-7 w-7 object-contain" loading="lazy" /> : <Trophy className="h-6 w-6 text-slate-600" />}
-          <span className="line-clamp-2 text-[11px] font-bold text-white">{match.home || 'Home'}</span>
+          <span className="line-clamp-2 text-[11px] font-bold text-white">{match.home || match.event || 'Home'}</span>
         </div>
         <span className="min-w-[28px] text-center text-lg font-black text-slate-500">VS</span>
         <div className="flex min-w-0 flex-1 flex-col items-center gap-1 text-center">
