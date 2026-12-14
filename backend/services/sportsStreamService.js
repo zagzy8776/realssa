@@ -20,7 +20,7 @@
 const axios = require('axios');
 const redisService = require('./redisService');
 
-const MATCHES_CACHE_KEY = 'sports:feed:v3';
+const MATCHES_CACHE_KEY = 'sports:feed:v4';
 const IPTV_CACHE_KEY = 'sports:iptv:v1';
 const SOURCES_CACHE_PREFIX = 'sports:sources:v3:';
 const EXACT_SERVERS_CACHE_PREFIX = 'sports:exact:v1:';
@@ -1549,6 +1549,11 @@ function mergeMatches(streamed, dbList, espnList, rockyVideo = [], strmFree = []
       const guess = inferLeagueFromTeams(m.home, m.away, m.sport);
       m.league = guess || '';
     }
+    // US-league crest fallback: stream feeds rarely carry logos and the ESPN
+    // coalesce above only sees today's scoreboard, so synthesize the
+    // deterministic ESPN CDN logo for anything still crest-less. Runs AFTER
+    // the league/sport correction above so usLeagueKey() sees the final tags.
+    enrichUsLeagueCrests(m);
     if (m.isLive) m.status = 'live';
     else if (m.status !== 'cancelled' && m.status !== 'postponed') {
       // STALE-STATUS FIX: the matches DB only flips a fixture to `finished`
@@ -1571,6 +1576,109 @@ function mergeMatches(streamed, dbList, espnList, rockyVideo = [], strmFree = []
     return rank(a) === 2 ? tb - ta : ta - tb;
   });
   return merged;
+}
+
+// ══════════════════════════════════════════════════════════════════
+//  US-league crest fallback (ESPN CDN logos)
+// ══════════════════════════════════════════════════════════════════
+//
+// WHY: the RockyVideo/StreamFree stream feeds that supply most NBA/NHL/NFL
+// fixtures carry NO team logos — only team names. The ESPN coalesce in
+// mergeMatches was supposed to attach crests, but it only sees ESPN's
+// current-day scoreboard, so every fixture beyond ~1 day out stayed
+// crest-less and the cards fell back to a generic trophy icon. Logo URLs
+// on the ESPN CDN are deterministic —
+// https://a.espncdn.com/i/teamlogos/<league>/500/<abbr>.png — so we can
+// synthesize them from the team name with a verified abbreviation map.
+//
+// Safety: keys are normalizeTeam() output (lowercase, filler words
+// stripped), values are ESPN's own team abbreviations. Every URL was
+// probe-verified (HTTP 200 + real PNG bytes) against the CDN before
+// shipping. Unknown teams stay crest-less — UI fallback icon applies.
+const ESPN_CREST_BASE = 'https://a.espncdn.com/i/teamlogos';
+const US_LEAGUE_CRESTS = {
+  nba: {
+    path: 'nba',
+    teams: {
+      'atlanta hawks': 'atl', 'boston celtics': 'bos', 'brooklyn nets': 'bkn',
+      'charlotte hornets': 'cha', 'chicago bulls': 'chi', 'cleveland cavaliers': 'cle',
+      'dallas mavericks': 'dal', 'denver nuggets': 'den', 'detroit pistons': 'det',
+      'golden state warriors': 'gs', 'houston rockets': 'hou', 'indiana pacers': 'ind',
+      'la clippers': 'lac', 'los angeles clippers': 'lac', 'los angeles lakers': 'lal',
+      'memphis grizzlies': 'mem', 'miami heat': 'mia', 'milwaukee bucks': 'mil',
+      'minnesota timberwolves': 'min', 'new orleans pelicans': 'no', 'new york knicks': 'ny',
+      'oklahoma city thunder': 'okc', 'orlando magic': 'orl', 'philadelphia 76ers': 'phi',
+      'phoenix suns': 'phx', 'portland trail blazers': 'por', 'sacramento kings': 'sac',
+      'san antonio spurs': 'sa', 'toronto raptors': 'tor', 'utah jazz': 'utah',
+      'washington wizards': 'wsh',
+    },
+  },
+  nhl: {
+    path: 'nhl',
+    teams: {
+      'anaheim ducks': 'ana', 'boston bruins': 'bos', 'buffalo sabres': 'buf',
+      'calgary flames': 'cgy', 'carolina hurricanes': 'car', 'chicago blackhawks': 'chi',
+      'colorado avalanche': 'col', 'columbus blue jackets': 'cbj', 'dallas stars': 'dal',
+      'detroit red wings': 'det', 'edmonton oilers': 'edm', 'florida panthers': 'fla',
+      'los angeles kings': 'la', 'minnesota wild': 'min', 'montreal canadiens': 'mtl',
+      'nashville predators': 'nsh', 'new jersey devils': 'nj', 'new york islanders': 'nyi',
+      'new york rangers': 'nyr', 'ottawa senators': 'ott', 'philadelphia flyers': 'phi',
+      'pittsburgh penguins': 'pit', 'san jose sharks': 'sj', 'seattle kraken': 'sea',
+      'st louis blues': 'stl', 'tampa bay lightning': 'tb', 'toronto maple leafs': 'tor',
+      'utah mammoth': 'utah', 'vancouver canucks': 'van', 'vegas golden knights': 'vgk',
+      'washington capitals': 'wsh', 'winnipeg jets': 'wpg',
+    },
+  },
+  nfl: {
+    path: 'nfl',
+    teams: {
+      'arizona cardinals': 'ari', 'atlanta falcons': 'atl', 'baltimore ravens': 'bal',
+      'buffalo bills': 'buf', 'carolina panthers': 'car', 'chicago bears': 'chi',
+      'cincinnati bengals': 'cin', 'cleveland browns': 'cle', 'dallas cowboys': 'dal',
+      'denver broncos': 'den', 'detroit lions': 'det', 'green bay packers': 'gb',
+      'houston texans': 'hou', 'indianapolis colts': 'ind', 'jacksonville jaguars': 'jax',
+      'kansas city chiefs': 'kc', 'las vegas raiders': 'lv', 'los angeles chargers': 'lac',
+      'los angeles rams': 'lar', 'miami dolphins': 'mia', 'minnesota vikings': 'min',
+      'new england patriots': 'ne', 'new orleans saints': 'no', 'new york giants': 'nyg',
+      'new york jets': 'nyj', 'philadelphia eagles': 'phi', 'pittsburgh steelers': 'pit',
+      'san francisco 49ers': 'sf', 'seattle seahawks': 'sea', 'tampa bay buccaneers': 'tb',
+      'tennessee titans': 'ten', 'washington commanders': 'wsh',
+    },
+  },
+};
+
+// Which US league does a match belong to? League field first, then the
+// sport string — the stream feeds tag these reliably ("NBA"/"NHL"/"NFL" in
+// league, "NBA Basketball"/"Ice Hockey"/"NFL American Football" in sport),
+// and the league is already corrected by the tail loop in mergeMatches.
+function usLeagueKey(match) {
+  const league = String(match.league || '').toLowerCase();
+  if (/\bnba\b|national basketball/.test(league)) return 'nba';
+  if (/\bnhl\b|national hockey/.test(league)) return 'nhl';
+  if (/\bnfl\b|national football/.test(league)) return 'nfl';
+  const sport = String(match.sport || '').toLowerCase();
+  if (/basketball/.test(sport)) return 'nba';
+  if (/ice ?hockey/.test(sport)) return 'nhl';
+  if (/nfl|american ?football/.test(sport)) return 'nfl';
+  return null;
+}
+
+function espnCrestUrl(leagueKey, teamName) {
+  if (!leagueKey || !teamName) return null;
+  const abbr = US_LEAGUE_CRESTS[leagueKey]?.teams?.[normalizeTeam(teamName)];
+  if (!abbr) return null;
+  return `${ESPN_CREST_BASE}/${US_LEAGUE_CRESTS[leagueKey].path}/500/${abbr}.png`;
+}
+
+// Fill any missing home/away crest from the ESPN CDN map. Unknown teams are
+// left untouched (null) so the UI fallback icon still applies.
+function enrichUsLeagueCrests(match) {
+  if (!match || (match.homeCrest && match.awayCrest)) return match;
+  const leagueKey = usLeagueKey(match);
+  if (!leagueKey) return match;
+  if (!match.homeCrest) match.homeCrest = espnCrestUrl(leagueKey, match.home);
+  if (!match.awayCrest) match.awayCrest = espnCrestUrl(leagueKey, match.away);
+  return match;
 }
 
 async function buildFeed(pool) {
@@ -1983,6 +2091,7 @@ module.exports = { getMatches, getMatchSources, markChannelDead, _test: {
   buildSourceLadder, pickBroadcasterSources, genericChannelSources, resolveFeedContext,
   extract: { IPTV_CHANNEL_FILTER, IPTV_MAX_PER_PLAYLIST, IPTV_LIBRARY_MAX, BROADCASTER_HINTS, IPTV_PLAYLIST_COUNT: IPTV_PLAYLISTS.length, IPTV_PLAYLISTS, ESPN_LEAGUES, LEAGUE_BY_CLUB },
   isFixtureLive, parseKickoffTs, liveConfidence, inferLeagueFromTeams, resolveExactServers,
+  usLeagueKey, espnCrestUrl, enrichUsLeagueCrests, US_LEAGUE_CRESTS,
   markChannelDead, isChannelDead,
   probeSource, probeLadder,
   resetIptvMemo: () => { _iptvMemo = null; _iptvMemoAt = 0; },
