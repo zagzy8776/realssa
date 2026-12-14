@@ -212,16 +212,18 @@ export function normalizeFeedMatch(raw: RawMatch): FeedMatch {
   const hasScore = base.home_score !== 0 || base.away_score !== 0;
   const streamId = firstValue(raw.streamId, raw.stream_id, raw.exactStreamId, raw.exact_stream_id);
 
-  // Exact-match embed: streamed.st per-match embed URL. Prefer the derived URL
-  // from the first source/id pair, but fall back to the admin/<matchId> format
-  // when the exact sources are unavailable (the admin URL 404s, which is why
-  // this fix was needed in the first place).
+  // Exact-match embed: fixture-locked player URL.
+  // Priority:
+  //   1. Backend-provided exactEmbedUrl (RockyVideo/StreamFree carry it directly)
+  //   2. Derived from streamSources pair (embed.st/embed/<source>/<id>/1)
+  //   3. Legacy admin/<matchId> format (kept for backward compatibility)
   const firstSource = Array.isArray(raw.streamSources) && raw.streamSources.length
     ? raw.streamSources[0]
     : null;
-  const exactEmbedUrl = firstSource
-    ? `https://embed.st/embed/${String(firstSource.source)}/${String(firstSource.id)}/1`
-    : (raw.streamId ? `https://embed.st/embed/admin/${raw.streamId}/1` : null);
+  const exactEmbedUrl = raw.exactEmbedUrl
+    || (firstSource
+      ? `https://embed.st/embed/${String(firstSource.source)}/${String(firstSource.id)}/1`
+      : (raw.streamId ? `https://embed.st/embed/admin/${raw.streamId}/1` : null));
 
   return {
     id: base.provider_match_id,

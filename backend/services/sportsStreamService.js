@@ -1091,6 +1091,143 @@ async function fetchDbMatches(pool) {
   }
 }
 
+// ── Source 2b: RockyVideo API (137+ events, basketball/nfl/nhl/boxing/etc.) ──
+//
+// The replacement for the closed Streamed.st. JSON API at /api/events.php
+// returns rich fixture data: title, sport, league, start_utc, embed_url, hd.
+// Each event carries its own `embed_url` (the fixture-locked player) so the
+// "★ Exact Match" tab plays THE game the user clicked — not a random channel.
+async function fetchRockyVideoMatches() {
+  try {
+    const resp = await axios.get('https://rockyvideo.st/api/events.php?limit=200', {
+      headers: BROWSER_HEADERS,
+      timeout: 6000,
+    });
+    if (!resp.data?.success || !Array.isArray(resp.data.events)) return [];
+    const events = resp.data.events.map(ev => {
+      const title = ev.title || '';
+      const parsed = parseTeams(title);
+      // RockyVideo uses " - " as the team delimiter for some sports (NBA/NHL)
+      // and " vs " for others (boxing, football). parseTeams handles both.
+      const home = parsed.home || null;
+      const away = parsed.away || null;
+      const kickoff = ev.start_utc || null;
+      const isLive = isFixtureLive(kickoff, false);
+      // RockyVideo sends `always_live` for 24/7 channels (NFL RedZone etc.)
+      // which are always "live" but are not fixtures.
+      const isAlwaysLive = ev.always_live === true;
+      // Derive status from the clock + end_utc.
+      const startTs = ev.start_timestamp ? ev.start_timestamp * 1000 : NaN;
+      const endTs = ev.end_utc ? Date.parse(ev.end_utc) : NaN;
+      const wellPast = !isNaN(endTs) && Date.now() - endTs > LIVE_WINDOW_AFTER_MS;
+      const status = isLive ? 'live' : (wellPast ? 'finished' : 'scheduled');
+      // Map RockyVideo sport slugs to display names.
+      const sportMap = {
+        basketball: 'NBA Basketball',
+        football: 'NFL American Football',
+        hockey: 'Ice Hockey',
+        baseball: 'MLB Baseball',
+        fight: 'Combat Sports',
+        motorsports: 'Motorsport',
+        wrestling: 'Wrestling',
+      };
+      const sport = sportMap[ev.sport_slug] || (ev.sport ? ev.sport.charAt(0).toUpperCase() + ev.sport.slice(1) : 'Sports');
+      return {
+        id: `rocky:${ev.id}`,
+        event: title,
+        sport,
+        league: ev.league || '',
+        home,
+        away,
+        kickoff,
+        isLive: isLive || isAlwaysLive,
+        status,
+        source: 'rockyvideo',
+        // The fixture-locked embed URL — this is the "★ Exact Match" player.
+        // Unlike Streamed (which needed a source/id pair lookup), RockyVideo
+        // gives us the embed URL directly on the event.
+        exactEmbedUrl: ev.embed_url || ev.url || null,
+        // Streamed-compat: streamSources/streamSource for the existing merge code.
+        streamSources: [{ source: 'rockyvideo', id: String(ev.id) }],
+        streamSource: 'rockyvideo',
+      };
+    }).filter(m => m.event);
+    console.log(`[sportsStreams] RockyVideo: ${events.length} events`);
+    return events;
+  } catch (e) {
+    console.warn('[sportsStreams] RockyVideo fetch failed:', e.message);
+    return [];
+  }
+}
+
+// ── Source 2c: StreamFree API (live streams with team logos) ──
+//
+// Another replacement for Streamed.st. JSON API at /api/v1/streams returns
+// currently-live streams with team1/team2 objects (name + logo), category,
+// league, iframe embed URL, and additional_sources with quality variants.
+// Particularly strong for NBA/NFL with ESPN team logos.
+async function fetchStrmFreeMatches() {
+  try {
+    const resp = await axios.get('https://strmfree.pk/api/v1/streams', {
+      headers: BROWSER_HEADERS,
+      timeout: 6000,
+    });
+    if (!resp.data?.streams || !Array.isArray(resp.data.streams)) return [];
+    const matches = resp.data.streams.map(s => {
+      const title = s.name || '';
+      const home = s.team1?.name || null;
+      const away = s.team2?.name || null;
+      const homeCrest = s.team1?.logo || null;
+      const awayCrest = s.team2?.logo || null;
+      const kickoff = s.match_timestamp ? new Date(s.match_timestamp * 1000).toISOString() : null;
+      const isLive = isFixtureLive(kickoff, true); // StreamFree only lists live streams
+      // Map category to display sport name.
+      const sportMap = {
+        basketball: 'NBA Basketball',
+        football: 'NFL American Football',
+        hockey: 'Ice Hockey',
+        baseball: 'MLB Baseball',
+        soccer: 'Football',
+        combat: 'Combat Sports',
+        racing: 'Motorsport',
+        tennis: 'Tennis',
+        cricket: 'Cricket',
+      };
+      const sport = sportMap[s.category] || (s.category ? s.category.charAt(0).toUpperCase() + s.category.slice(1) : 'Sports');
+      return {
+        id: `strmfree:${s.stream_key || s.id}`,
+        event: title,
+        sport,
+        league: s.league || '',
+        home,
+        away,
+        homeCrest,
+        awayCrest,
+        kickoff,
+        isLive: true, // StreamFree only lists currently-live streams
+        status: 'live',
+        source: 'strmfree',
+        // The fixture-locked embed URL.
+        exactEmbedUrl: s.iframe || null,
+        // Additional sources (quality variants) — map to streamSources for compat.
+        streamSources: [
+          { source: 'strmfree', id: s.stream_key || s.id },
+          ...(Array.isArray(s.additional_sources) ? s.additional_sources.map((as, i) => ({
+            source: 'strmfree',
+            id: `${s.stream_key || s.id}_${i}`,
+          })) : []),
+        ],
+        streamSource: 'strmfree',
+      };
+    }).filter(m => m.event);
+    console.log(`[sportsStreams] StreamFree: ${matches.length} live streams`);
+    return matches;
+  } catch (e) {
+    console.warn('[sportsStreams] StreamFree fetch failed:', e.message);
+    return [];
+  }
+}
+
 // ── Source 3: ESPN scoreboards (NBA/NFL/F1/Tennis/etc.) ──
 //
 // `league` is REQUIRED, not cosmetic: mergeMatches only infers a competition
@@ -1230,7 +1367,7 @@ function isSameFixture(m, row, threshold) {
   return false;
 }
 
-function mergeMatches(streamed, dbList, espnList) {
+function mergeMatches(streamed, dbList, espnList, rockyVideo = [], strmFree = []) {
   const merged = [];
   // `used` maps an event string to the kickoffs already published for it.
   // A plain Set dropped legitimate repeats: the same pairing can be played
@@ -1260,11 +1397,36 @@ function mergeMatches(streamed, dbList, espnList) {
       existing.streamSource = existing.streamSource || s.streamSource || null;
       if (!existing.streamSources?.length) existing.streamSources = s.streamSources || [];
       existing.sport = existing.sport || s.sport;
+      // Streamed fixtures carry a pre-built exactEmbedUrl (embed.st/embed/...).
+      if (!existing.exactEmbedUrl && s.exactEmbedUrl) existing.exactEmbedUrl = s.exactEmbedUrl;
       continue;
     }
     if (alreadyPublished(key, s.kickoff)) continue;
     merged.push({ ...s, streamId: s.id });
     markPublished(key, s.kickoff);
+  }
+
+  // RockyVideo + StreamFree: replacement sources for the closed Streamed.st.
+  // These carry their own fixture-locked `exactEmbedUrl` (the embed URL comes
+  // directly on the event/stream object), so the "★ Exact Match" tab plays
+  // THE fixture the user clicked. Coalesce against existing entries the same
+  // way Streamed does — attach the embed URL + crests to a DB/Streamed match,
+  // or add as a new fixture if nothing matches.
+  for (const alt of [...(rockyVideo || []), ...(strmFree || [])]) {
+    const key = alt.event.toLowerCase();
+    const existing = merged.find(m => isSameFixture(m, alt, 7));
+    if (existing) {
+      // Attach the fixture-locked embed + team logos to an existing match.
+      if (!existing.exactEmbedUrl && alt.exactEmbedUrl) existing.exactEmbedUrl = alt.exactEmbedUrl;
+      if (!existing.homeCrest && alt.homeCrest) existing.homeCrest = alt.homeCrest;
+      if (!existing.awayCrest && alt.awayCrest) existing.awayCrest = alt.awayCrest;
+      if (!existing.streamSources?.length && alt.streamSources?.length) existing.streamSources = alt.streamSources;
+      existing.sport = existing.sport || alt.sport;
+      continue;
+    }
+    if (alreadyPublished(key, alt.kickoff)) continue;
+    merged.push({ ...alt, streamId: alt.id });
+    markPublished(key, alt.kickoff);
   }
 
   // ESPN: fill gaps (US sports) + attach logos to matches missing them
@@ -1335,13 +1497,18 @@ function mergeMatches(streamed, dbList, espnList) {
 }
 
 async function buildFeed(pool) {
-  const [streamed, dbList, espnList] = await Promise.all([
+  // Streamed.st is CLOSED — fetchRockyVideoMatches + fetchStrmFreeMatches are
+  // the replacements. All five sources run in parallel so a dead one never
+  // blanks the page; mergeMatches coalesces them with DB + ESPN.
+  const [streamed, dbList, espnList, rockyVideo, strmFree] = await Promise.all([
     fetchStreamedMatches(),
     fetchDbMatches(pool),
     fetchEspnMatches(),
+    fetchRockyVideoMatches(),
+    fetchStrmFreeMatches(),
   ]);
 
-  let matches = mergeMatches(streamed, dbList, espnList);
+  let matches = mergeMatches(streamed, dbList, espnList, rockyVideo, strmFree);
 
   // ── Day hygiene: ended fixtures leave so the new ones can come in ──
   // The feed is a "what can I watch now" surface, not an archive. Keep recent
@@ -1398,10 +1565,10 @@ async function buildFeed(pool) {
     }
   }
 
-  // Exact per-match embed (Streamed). An IPTV ladder entry is CHANNEL level —
-  // even a perfect Sky hit airs whatever Sky chose today. The per-match embed
-  // is the ONE source guaranteed to be this fixture, so the player surfaces it
-  // as the "★ Exact Match" tab.
+  // Exact per-match embed (Streamed / RockyVideo / StreamFree). An IPTV
+  // ladder entry is CHANNEL level — even a perfect Sky hit airs whatever Sky
+  // chose today. The per-match embed is the ONE source guaranteed to be this
+  // fixture, so the player surfaces it as the "★ Exact Match" tab.
   //
   // IMPORTANT: this runs OUTSIDE the IPTV block on purpose. When the playlist
   // download fails there is no ladder at all, and the fixture-locked player —
@@ -1409,14 +1576,17 @@ async function buildFeed(pool) {
   // with it. Same for matches outside the ladder window (e.g. a fixture that
   // already kicked off more than 3h ago): the embed is still the right answer.
   for (const m of matches) {
-    // `streamed.st/embed/<matchId>` 404s — that broken URL is why the exact
-    // tab never played the fixture. The fixture-locked player lives at
-    // embed.st/embed/<source>/<streamId>/<mirror>, where <streamId> is the id
-    // from `streamSources`, NOT the match id.
-    const first = m.streamSources?.[0];
-    m.exactEmbedUrl = first
-      ? `https://embed.st/embed/${first.source}/${first.id}/1`
-      : null;
+    // RockyVideo + StreamFree already carry a pre-built exactEmbedUrl (the
+    // embed URL comes directly on the event/stream object). Keep it.
+    // For Streamed fixtures, build the embed URL from the streamSources pair:
+    // `streamed.st/embed/<matchId>` 404s — the fixture-locked player lives at
+    // embed.st/embed/<source>/<streamId>/<mirror>.
+    if (!m.exactEmbedUrl) {
+      const first = m.streamSources?.[0];
+      m.exactEmbedUrl = first
+        ? `https://embed.st/embed/${first.source}/${first.id}/1`
+        : null;
+    }
     // The raw source/id pairs travel with the feed so the client can build
     // the embed URL itself even if the backend is unreachable.
     m.exactSources = Array.isArray(m.streamSources) ? m.streamSources : [];
@@ -1731,6 +1901,7 @@ async function getMatchSources({ home, away, homeCrest, awayCrest, sport, league
 module.exports = { getMatches, getMatchSources, markChannelDead, _test: {
   normalizeTeam, tokenSet, teamScore, teamTokens, parseM3u: parseIptvPlaylist, dedupeChannels: null,
   fetchStreamedMatches, fetchEspnMatches, fetchDbMatches, mergeMatches, buildFeed,
+  fetchRockyVideoMatches, fetchStrmFreeMatches,
   getIptvChannels, getGenericSportsChannels, findIptvSources, sourcesCacheKey,
   buildSourceLadder, pickBroadcasterSources, genericChannelSources, resolveFeedContext,
   extract: { IPTV_CHANNEL_FILTER, IPTV_MAX_PER_PLAYLIST, IPTV_LIBRARY_MAX, BROADCASTER_HINTS, IPTV_PLAYLIST_COUNT: IPTV_PLAYLISTS.length, IPTV_PLAYLISTS, ESPN_LEAGUES, LEAGUE_BY_CLUB },

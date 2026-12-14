@@ -128,6 +128,18 @@ const IFRAME_SERVERS = [
     homepage: 'https://buffstreams.tv',
   },
   {
+    label: 'RockyVideo',
+    key: 'rockyvideo',
+    buildUrl: (id: string | number) => `https://rockyvideo.st/fetch/rocky.php?hd=${id}`,
+    homepage: 'https://rockyvideo.st',
+  },
+  {
+    label: 'StreamFree',
+    key: 'strmfree',
+    buildUrl: (id: string | number) => `https://strmfree.st/embed/${id}`,
+    homepage: 'https://strmfree.pk',
+  },
+  {
     label: 'Server 5',
     key: 'streamed',
     buildUrl: (id: string | number) => `https://streamed.st/embed/${id}`,
