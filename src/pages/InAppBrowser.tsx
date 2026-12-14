@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useSearchParams, useNavigate, Navigate } from 'react-router-dom';
 import { Capacitor } from '@capacitor/core';
-import { InAppBrowser as NativeBrowser } from '@capgo/inappbrowser';
+import { InAppBrowser as NativeBrowser } from '@capgo/capacitor-inappbrowser';
 import {
   ArrowLeft, ArrowRight, RotateCw, ExternalLink, Share2, BookMarked,
   BookOpen, X, Sparkles, AlertTriangle, Search, History,
