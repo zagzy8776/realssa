@@ -51,7 +51,7 @@ type Article = {
 const articleLink = (a: Article) => a.externalLink || a.external_link || '';
 const articleKeyOf = (a: Article) =>
   String(a.id || articleLink(a) || a.title || '').toLowerCase();
-const articleImage = (a: Article) =>
+const articleImage = (a: Article) => a.image || '';
 
 // Fisher-Yates with a seeded RNG so the order is stable within a mount
 // (identical re-renders don't reshuffle) but different every mount.
