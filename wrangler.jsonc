@@ -33,9 +33,7 @@
     "producers": [
       {
         "binding": "REALSSA_QUEUE",
-        "queue": "realssa-ingest",
-        "max_batch_size": 10,
-        "max_batch_timeout": 5
+        "queue": "realssa-ingest"
       }
     ],
     "consumers": [
@@ -80,8 +78,7 @@
     ]
   },
 
-  // ──────────────────────────────────────────────────────────────────────
-  // Node.js compatibility for existing npm packages
-  // ──────────────────────────────────────────────────────────────────────
-  "node_compat": true
+  // Node.js compatibility is handled by the "nodejs_compat" compatibility
+  // flag at the top of this file. The legacy "node_compat" field was removed
+  // in Wrangler v4 and fails config validation on deploy — do not re-add it.
 }
