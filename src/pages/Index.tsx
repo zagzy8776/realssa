@@ -20,6 +20,7 @@ import LoadingOverlay from "@/components/LoadingOverlay";
 import StoryGroupCard from "@/components/StoryGroupCard";
 import { Search, RefreshCw } from "lucide-react";
 import HomepageLiveFootball from '@/components/HomepageLiveFootball';
+import HomepageSportsHub from '@/components/HomepageSportsHub';
 import UtilityStrip from '@/components/UtilityStrip';
 import ForYouRail from '@/components/ForYouRail';
 import HomepageVideoHub from '@/components/HomepageVideoHub';
@@ -499,6 +500,8 @@ const Index = () => {
         ) : loading && (
           <div aria-label="Loading top story" role="status" className="mx-3 mt-2 min-h-[clamp(280px,55vw,520px)] rounded-2xl bg-muted animate-pulse" />
         )}
+
+        <HomepageSportsHub />
 
         <HomepageLiveFootball />
 
