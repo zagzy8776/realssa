@@ -71,30 +71,32 @@ const Search              = lazy(() => import("./pages/Search"));
 const InAppBrowser        = lazy(() => import("./pages/InAppBrowser"));
 const VerifyEmail         = lazy(() => import("./pages/VerifyEmail"));
 
-const ONESIGNAL_APP_ID = import.meta.env.VITE_ONESIGNAL_APP_ID || "";
+const queryClient = new QueryClient();
+const ONESIGNAL_APP_ID = "055b6596-a96c-48e2-8cda-ff4bb6d61009";
+const FeedWatermarkWrapper = () => null;
 
-function AppLayout() {
-  return (
-    <>
-      <ScrollRestoration />
-      <PageTransition />
-      <PWAInstallPrompt />
-      <MobileBottomNav />
-      <KeepAlive />
-      <GlobalHooks />
-      <OnboardingTopicSelector />
-    </>
-  );
-}
+const PageLoader = () => (
+  <div className="min-h-screen flex items-center justify-center bg-[#050505]">
+    <span style={{ width: 10, height: 10, borderRadius: '50%', background: '#f59e0b', boxShadow: '0 0 18px 4px rgba(251,191,36,0.5)', animation: 'pagePulse 1.2s ease-in-out infinite' }} />
+    <style>{`@keyframes pagePulse { 0%, 100% { opacity: 0.25; transform: scale(0.8); } 50% { opacity: 1; transform: scale(1.2); } }`}</style>
+  </div>
+);
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 30_000,
-      retry: 1,
-    },
-  },
-});
+const AppLayout = () => (
+  <>
+    <ScrollRestoration />
+    <GlobalHooks />
+    <FeedWatermarkWrapper />
+    <MobileBottomNav />
+    <OnboardingTopicSelector />
+    <main className="pb-20 md:pb-0 overflow-x-clip w-full max-w-[100vw]">
+      <Suspense fallback={<PageLoader />}>
+        {/* auto = direction-aware slide + soft fade; chrome stays outside */}
+        <PageTransition type="auto" enabled={true} />
+      </Suspense>
+    </main>
+  </>
+);
 
 const router = createBrowserRouter(
   createRoutesFromElements(
@@ -187,9 +189,7 @@ const App = () => {
           <GlobalAudioProvider>
             <Toaster />
             <Sonner />
-            <Suspense fallback={null}>
-              <RouterProvider router={router} />
-            </Suspense>
+            <RouterProvider router={router} />
           </GlobalAudioProvider>
         </TooltipProvider>
       </QueryClientProvider>
