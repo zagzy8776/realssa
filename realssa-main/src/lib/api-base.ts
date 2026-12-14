@@ -1,14 +1,13 @@
 import { Capacitor } from '@capacitor/core';
 
-// Web clients should call the same Vercel origin as the page. This avoids
-// depending on the separate Fly scraper service for browser reads and removes
-// a CORS failure point. Native Capacitor builds still use VITE_API_URL.
+// Browser API traffic goes directly to the Northflank-backed API custom
+// domain. The Cloudflare Worker serves the SPA, but proxying this custom
+// domain from a Worker subrequest is rejected by Cloudflare. Native builds
+// may still override the endpoint with VITE_API_URL.
 const isNative = typeof window !== 'undefined' && Capacitor.isNativePlatform();
-const browserOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+const browserApiOrigin = import.meta.env?.VITE_API_URL || 'https://api.realssanews.com.ng';
 
-export const API_BASE_URL = isNative
-  ? (import.meta.env?.VITE_API_URL || 'https://www.realssanews.com.ng')
-  : (browserOrigin || import.meta.env?.VITE_API_URL || 'https://www.realssanews.com.ng');
+export const API_BASE_URL = browserApiOrigin;
 
 export const RUST_ENGINE_URL = import.meta.env?.MODE === 'development'
   ? (import.meta.env?.VITE_RUST_ENGINE_URL || 'http://localhost:8080')
