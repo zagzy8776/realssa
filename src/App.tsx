@@ -20,6 +20,7 @@ const ForYou               = lazy(() => import("./pages/ForYou"));
 const CinemaHub            = lazy(() => import("./pages/CinemaHub"));
 const VideoNews            = lazy(() => import("./pages/VideoNews"));
 const Sports               = lazy(() => import("./pages/Sports"));
+const MatchCentrePage      = lazy(() => import("./pages/MatchCentrePage"));
 const LocationHub         = lazy(() => import("./pages/LocationHub"));
 const About               = lazy(() => import("./pages/About"));
 const Contact             = lazy(() => import("./pages/Contact"));
@@ -70,32 +71,30 @@ const Search              = lazy(() => import("./pages/Search"));
 const InAppBrowser        = lazy(() => import("./pages/InAppBrowser"));
 const VerifyEmail         = lazy(() => import("./pages/VerifyEmail"));
 
-const queryClient = new QueryClient();
-const ONESIGNAL_APP_ID = "055b6596-a96c-48e2-8cda-ff4bb6d61009";
-const FeedWatermarkWrapper = () => null;
+const ONESIGNAL_APP_ID = import.meta.env.VITE_ONESIGNAL_APP_ID || "";
 
-const PageLoader = () => (
-  <div className="min-h-screen flex items-center justify-center bg-[#050505]">
-    <span style={{ width: 10, height: 10, borderRadius: '50%', background: '#f59e0b', boxShadow: '0 0 18px 4px rgba(251,191,36,0.5)', animation: 'pagePulse 1.2s ease-in-out infinite' }} />
-    <style>{`@keyframes pagePulse { 0%, 100% { opacity: 0.25; transform: scale(0.8); } 50% { opacity: 1; transform: scale(1.2); } }`}</style>
-  </div>
-);
+function AppLayout() {
+  return (
+    <>
+      <ScrollRestoration />
+      <PageTransition />
+      <PWAInstallPrompt />
+      <MobileBottomNav />
+      <KeepAlive />
+      <GlobalHooks />
+      <OnboardingTopicSelector />
+    </>
+  );
+}
 
-const AppLayout = () => (
-  <>
-    <ScrollRestoration />
-    <GlobalHooks />
-    <FeedWatermarkWrapper />
-    <MobileBottomNav />
-    <OnboardingTopicSelector />
-    <main className="pb-20 md:pb-0 overflow-x-clip w-full max-w-[100vw]">
-      <Suspense fallback={<PageLoader />}>
-        {/* auto = direction-aware slide + soft fade; chrome stays outside */}
-        <PageTransition type="auto" enabled={true} />
-      </Suspense>
-    </main>
-  </>
-);
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 30_000,
+      retry: 1,
+    },
+  },
+});
 
 const router = createBrowserRouter(
   createRoutesFromElements(
@@ -126,6 +125,7 @@ const router = createBrowserRouter(
       <Route path="/video-news" element={<VideoNews />} />
       <Route path="/live-tv" element={<VideoNews />} />
       <Route path="/sports" element={<Sports />} />
+      <Route path="/sports/match/:matchId" element={<MatchCentrePage />} />
       <Route path="/ghana" element={<Ghana />} />
       <Route path="/kenya" element={<Kenya />} />
       <Route path="/south-africa" element={<SouthAfrica />} />
@@ -172,12 +172,12 @@ const router = createBrowserRouter(
 const App = () => {
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
-    import('@capacitor/splash-screen')
+    import("@capacitor/splash-screen")
       .then(({ SplashScreen }) => SplashScreen.hide())
-      .catch(err => console.warn('Splash screen hide failed:', err));
-    import('onesignal-cordova-plugin')
+      .catch(err => console.warn("Splash screen hide failed:", err));
+    import("onesignal-cordova-plugin")
       .then(({ default: oneSignal }) => oneSignal.initialize(ONESIGNAL_APP_ID))
-      .catch(err => console.warn('Native notifications initialization failed:', err));
+      .catch(err => console.warn("Native notifications initialization failed:", err));
   }, []);
 
   return (
@@ -187,9 +187,9 @@ const App = () => {
           <GlobalAudioProvider>
             <Toaster />
             <Sonner />
-            <PWAInstallPrompt />
-            <KeepAlive />
-            <RouterProvider router={router} />
+            <Suspense fallback={null}>
+              <RouterProvider router={router} />
+            </Suspense>
           </GlobalAudioProvider>
         </TooltipProvider>
       </QueryClientProvider>
