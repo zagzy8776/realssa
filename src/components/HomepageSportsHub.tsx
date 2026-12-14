@@ -136,6 +136,106 @@ function UpcomingCard({ match }: { match: FeedMatch }) {
     </Link>
   );
 }
+// ── League Table Card ──
+interface StandingRow {
+  position: number; team: string; played: number; won: number;
+  drawn: number; lost: number; gf: number; ga: number; gd: number; points: number;
+}
+
+const LEAGUES = [
+  { id: 'epl', name: 'Premier League', flag: '🏴' },
+  { id: 'laliga', name: 'La Liga', flag: '🇪🇸' },
+  { id: 'bundesliga', name: 'Bundesliga', flag: '🇩🇪' },
+  { id: 'seriea', name: 'Serie A', flag: '🇮🇹' },
+  { id: 'npfl', name: 'NPFL', flag: '🇳🇬' },
+  { id: 'caf-cl', name: 'CAF Champions', flag: '🏆' },
+];
+
+function LeagueTableCard() {
+  const [slug, setSlug] = useState(LEAGUES[0].id);
+  const [rows, setRows] = useState<StandingRow[]>([]);
+  const [scrapedAt, setScrapedAt] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    fetch(apiUrl(`/api/sports/standings/${slug}`), {
+      headers: { Accept: 'application/json' }, cache: 'no-store',
+    })
+      .then(r => r.json())
+      .then(data => {
+        if (cancelled) return;
+        setRows(Array.isArray(data?.standings) ? data.standings : []);
+        setScrapedAt(data?.scraped_at || null);
+      })
+      .catch(() => { if (!cancelled) setRows([]); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [slug]);
+
+  return (
+    <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#111827]">
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-white/[0.07] px-4 py-3">
+        <Trophy className="mr-1 h-4 w-4 text-amber-400" />
+        {LEAGUES.map(l => (
+          <button key={l.id} type="button" onClick={() => setSlug(l.id)}
+            className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition ${l.id === slug ? 'bg-amber-400 text-slate-950' : 'bg-white/[0.06] text-slate-300 hover:bg-white/10'}`}>
+            {l.flag} {l.name}
+          </button>
+        ))}
+      </div>
+      {loading ? (
+        <div className="space-y-2 p-4">
+          {[1, 2, 3, 4, 5].map(i => <div key={i} className="h-6 animate-pulse rounded bg-white/[0.04]" />)}
+        </div>
+      ) : rows.length === 0 ? (
+        <p className="px-4 py-8 text-center text-xs text-slate-500">No standings available for this league yet.</p>
+      ) : (
+        <>
+          <div className="max-h-[420px] overflow-y-auto scrollbar-hide">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-[10px] uppercase tracking-wider text-slate-500">
+                  <th className="px-4 py-2 text-left font-semibold">#</th>
+                  <th className="px-2 py-2 text-left font-semibold">Team</th>
+                  <th className="px-2 py-2 text-center font-semibold">P</th>
+                  <th className="px-2 py-2 text-center font-semibold">W</th>
+                  <th className="px-2 py-2 text-center font-semibold">D</th>
+                  <th className="px-2 py-2 text-center font-semibold">L</th>
+                  <th className="px-2 py-2 text-center font-semibold">GD</th>
+                  <th className="px-4 py-2 text-center font-bold text-slate-300">Pts</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map(row => (
+                  <tr key={`${row.position}-${row.team}`} className="border-t border-white/[0.05] transition-colors hover:bg-white/[0.03]">
+                    <td className="px-4 py-2">
+                      <span className={`inline-flex h-5 min-w-5 items-center justify-center rounded px-1 text-[10px] font-extrabold ${row.position <= 4 ? 'bg-emerald-500/20 text-emerald-400' : row.position <= 6 ? 'bg-blue-500/20 text-blue-400' : 'text-slate-500'}`}>{row.position}</span>
+                    </td>
+                    <td className="max-w-[180px] truncate px-2 py-2 font-semibold text-white">{row.team}</td>
+                    <td className="px-2 py-2 text-center tabular-nums text-slate-400">{row.played}</td>
+                    <td className="px-2 py-2 text-center tabular-nums text-emerald-400">{row.won}</td>
+                    <td className="px-2 py-2 text-center tabular-nums text-slate-400">{row.drawn}</td>
+                    <td className="px-2 py-2 text-center tabular-nums text-red-400">{row.lost}</td>
+                    <td className="px-2 py-2 text-center tabular-nums text-slate-400">{row.gd > 0 ? `+${row.gd}` : row.gd}</td>
+                    <td className="px-4 py-2 text-center font-extrabold tabular-nums text-white">{row.points}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {scrapedAt && (
+            <p className="border-t border-white/[0.07] px-4 py-2 text-right text-[10px] text-slate-500">
+              Updated {new Date(scrapedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+            </p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 // ── Main Component ──
 export default function HomepageSportsHub() {
   const { weather, loading: weatherLoading } = useWeather();
@@ -235,6 +335,14 @@ export default function HomepageSportsHub() {
           </div>
         </div>
       )}
+
+      {/* League tables */}
+      <div className="mt-4">
+        <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">
+          <Trophy className="mr-1.5 inline h-3 w-3 align-middle" /> League Tables
+        </h3>
+        <LeagueTableCard />
+      </div>
     </section>
   );
 }

@@ -19,7 +19,6 @@ import { Capacitor } from "@capacitor/core";
 import LoadingOverlay from "@/components/LoadingOverlay";
 import StoryGroupCard from "@/components/StoryGroupCard";
 import { Search, RefreshCw } from "lucide-react";
-import HomepageLiveFootball from '@/components/HomepageLiveFootball';
 import HomepageSportsHub from '@/components/HomepageSportsHub';
 import UtilityStrip from '@/components/UtilityStrip';
 import ForYouRail from '@/components/ForYouRail';
@@ -502,8 +501,6 @@ const Index = () => {
         )}
 
         <HomepageSportsHub />
-
-        <HomepageLiveFootball />
 
         {/* ══ CATEGORY PILL BAR ══ */}
         <div
