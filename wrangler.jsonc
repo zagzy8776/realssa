@@ -23,7 +23,7 @@
   //   npx wrangler r2 bucket create realssa-media
   // ──────────────────────────────────────────────────────────────────────
   "vars": {
-    "API_ORIGIN": "https://api.realssanews.com.ng"
+    "API_ORIGIN": "https://api-origin.realssanews.com.ng"
   },
 
   // ──────────────────────────────────────────────────────────────────────

@@ -1,13 +1,15 @@
 /**
  * RealSSA Cloudflare Worker — Edge proxy + SPA + cron/queue ingestion
  * Browser -> www (this Worker): /api/* proxied verbatim to the Northflank
- * backend https://api.realssanews.com.ng; everything else serves SPA assets.
+ * backend origin. Do not point API_ORIGIN at api.realssanews.com.ng: that is
+ * the Cloudflare custom domain and Cloudflare rejects it as a Worker
+ * subrequest. Browser clients call that API directly (see src/lib/api-base.ts).
  * Cron triggers + queue consumer feed POST /api/cron/ingest so Neon
  * rss_articles fills up; the backend serves a live-RSS pool while empty.
  * The previous version used require('pg') in ESM (threw), returned a
  * mismatched {articles} envelope, and tried the dead p01 code.run first.
  */
-const DEFAULT_API_ORIGIN = 'https://api.realssanews.com.ng';
+const DEFAULT_API_ORIGIN = 'https://api-origin.realssanews.com.ng';
 function apiOrigin(env) {
   try { const u = new URL(String(env.API_ORIGIN || DEFAULT_API_ORIGIN).trim()); return u.protocol + '//' + u.host; }
   catch { return DEFAULT_API_ORIGIN; }
