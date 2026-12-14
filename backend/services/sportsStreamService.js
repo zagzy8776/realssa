@@ -1097,6 +1097,14 @@ async function fetchDbMatches(pool) {
 // returns rich fixture data: title, sport, league, start_utc, embed_url, hd.
 // Each event carries its own `embed_url` (the fixture-locked player) so the
 // "★ Exact Match" tab plays THE game the user clicked — not a random channel.
+//
+// ROCKYVIDEO STREAM RESOLUTION:
+// The embed_url (e.g. rockyvideo.st/fetch/rocky.php?hd=511) loads a page with
+// an iframe pointing to luvas.click/rocky/clappr.php?stream=<streamName>.
+// That page contains a Clappr player with a CONFIG object holding the REAL
+// .m3u8 URLs (edge1/edge2/edge3.candyshop.st/live3/<streamName>/index.m3u8).
+// We extract those directly so OUR hls.js player can play them — no iframe,
+// no ads, just the raw stream.
 async function fetchRockyVideoMatches() {
   try {
     const resp = await axios.get('https://rockyvideo.st/api/events.php?limit=200', {
@@ -1147,6 +1155,8 @@ async function fetchRockyVideoMatches() {
         // Unlike Streamed (which needed a source/id pair lookup), RockyVideo
         // gives us the embed URL directly on the event.
         exactEmbedUrl: ev.embed_url || ev.url || null,
+        // The hd ID is used to build the luvas.click stream URL later.
+        rockyHdId: ev.hd,
         // Streamed-compat: streamSources/streamSource for the existing merge code.
         streamSources: [{ source: 'rockyvideo', id: String(ev.id) }],
         streamSource: 'rockyvideo',
@@ -1156,6 +1166,73 @@ async function fetchRockyVideoMatches() {
     return events;
   } catch (e) {
     console.warn('[sportsStreams] RockyVideo fetch failed:', e.message);
+    return [];
+  }
+}
+
+// ── RockyVideo direct stream resolver ──
+//
+// Given a RockyVideo embed URL (rockyvideo.st/fetch/rocky.php?hd=511), resolve
+// the REAL .m3u8 stream URL by following the iframe chain:
+//   rockyvideo.st/fetch/rocky.php?hd=511
+//     → iframe src="https://luvas.click/rocky/clappr.php?stream=streamedindianapacers"
+//       → CONFIG.urls = ["https://edge2.candyshop.st/live3/.../index.m3u8?...", ...]
+//
+// Returns an array of DirectSource objects ready for OUR hls.js player.
+async function resolveRockyVideoStream(embedUrl) {
+  if (!embedUrl || typeof embedUrl !== 'string') return [];
+  try {
+    // Step 1: fetch the rocky.php page, find the luvas.click iframe.
+    const pageResp = await axios.get(embedUrl, {
+      headers: BROWSER_HEADERS,
+      timeout: 6000,
+    });
+    const pageHtml = String(pageResp.data || '');
+    const iframeMatch = pageHtml.match(/iframe\s+src=["']([^"']*luvas\.click[^"']*)["']/i);
+    if (!iframeMatch) {
+      console.warn('[sportsStreams] RockyVideo: no luvas.click iframe found in', embedUrl);
+      return [];
+    }
+    const luvasUrl = iframeMatch[1];
+
+    // Step 2: fetch the luvas.click page, extract CONFIG.urls from the Clappr player.
+    const clapprResp = await axios.get(luvasUrl, {
+      headers: { ...BROWSER_HEADERS, 'Referer': 'https://rockyvideo.st/' },
+      timeout: 6000,
+    });
+    const clapprHtml = String(clapprResp.data || '');
+    // The CONFIG object is inline: const CONFIG={"urls":[...],"channel":"...","expires":...}
+    const configMatch = clapprHtml.match(/const\s+CONFIG\s*=\s*(\{[\s\S]*?\});?\s*<\/script>/);
+    if (!configMatch) {
+      console.warn('[sportsStreams] RockyVideo: no CONFIG object in', luvasUrl);
+      return [];
+    }
+    let config;
+    try {
+      config = JSON.parse(configMatch[1]);
+    } catch {
+      // Sometimes the JSON has unescaped slashes or trailing commas — try a
+      // looser extraction of just the urls array.
+      const urlsMatch = configMatch[1].match(/"urls"\s*:\s*(\[[^\]]*\])/);
+      if (urlsMatch) config = { urls: JSON.parse(urlsMatch[1]) };
+      else return [];
+    }
+    const urls = Array.isArray(config.urls) ? config.urls : [];
+    if (!urls.length) return [];
+
+    // Step 3: build DirectSource array from the CONFIG.urls (edge1/edge2/edge3).
+    // These are the REAL streams — no iframe, no ads, just .m3u8.
+    const sources = urls.map((url, i) => ({
+      url,
+      quality: i === 0 ? 'Auto' : `Edge ${i + 1}`,
+      label: `RockyVideo Direct ${i + 1}`,
+      sourceTier: 'team',  // fixture-locked — this IS the match
+      matchScore: 10,
+    }));
+    console.log(`[sportsStreams] RockyVideo resolved: ${embedUrl} → ${sources.length} direct streams`);
+    return sources;
+  } catch (e) {
+    console.warn(`[sportsStreams] RockyVideo resolve failed (${embedUrl}):`, e.message);
     return [];
   }
 }
@@ -1901,7 +1978,7 @@ async function getMatchSources({ home, away, homeCrest, awayCrest, sport, league
 module.exports = { getMatches, getMatchSources, markChannelDead, _test: {
   normalizeTeam, tokenSet, teamScore, teamTokens, parseM3u: parseIptvPlaylist, dedupeChannels: null,
   fetchStreamedMatches, fetchEspnMatches, fetchDbMatches, mergeMatches, buildFeed,
-  fetchRockyVideoMatches, fetchStrmFreeMatches,
+  fetchRockyVideoMatches, fetchStrmFreeMatches, resolveRockyVideoStream,
   getIptvChannels, getGenericSportsChannels, findIptvSources, sourcesCacheKey,
   buildSourceLadder, pickBroadcasterSources, genericChannelSources, resolveFeedContext,
   extract: { IPTV_CHANNEL_FILTER, IPTV_MAX_PER_PLAYLIST, IPTV_LIBRARY_MAX, BROADCASTER_HINTS, IPTV_PLAYLIST_COUNT: IPTV_PLAYLISTS.length, IPTV_PLAYLISTS, ESPN_LEAGUES, LEAGUE_BY_CLUB },
