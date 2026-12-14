@@ -98,39 +98,40 @@ export interface LiveSwitchMatch {
   liveConfidence?: { level: 'match' | 'channel' | 'generic' | 'none'; exact?: boolean; label?: string | null } | null;
 }
 
-// ── Fallback servers (third-party sites) ──
-// The FIRST tab is the fixture-locked player supplied by the backend; these
-// only exist for when that fixture has no exact source at all.
+// ── Fallback servers (third-party sites) — ONLY for when our own direct
+// ladder has nothing. The fixture-locked player supplied by the backend is
+// prepended by serversFor(). Order: live browse sites first; streamed.st is
+// CLOSED (owner screenshot 2026-12-13) so it is kept last, never default.
 const IFRAME_SERVERS = [
   {
     label: 'Server 1',
-    key: 'streamed',
-    buildUrl: (id: string | number) => `https://streamed.st/embed/${id}`,
-    homepage: 'https://streamed.st',
-  },
-  {
-    label: 'Server 2',
     key: 'superabbit',
     buildUrl: () => `https://site04.superabbit77hd.skin/`,
     homepage: 'https://site04.superabbit77hd.skin/',
   },
   {
-    label: 'Server 3',
+    label: 'Server 2',
     key: 'strikeout',
     buildUrl: (id: string | number) => `https://strikeout.im/embed/${id}`,
     homepage: 'https://strikeout.im',
   },
   {
-    label: 'Server 4',
+    label: 'Server 3',
     key: 'crackstreams',
     buildUrl: (id: string | number) => `https://crackstreams.top/embed/${id}`,
     homepage: 'https://crackstreams.top',
   },
   {
-    label: 'Server 5',
+    label: 'Server 4',
     key: 'buffstreams',
     buildUrl: (id: string | number) => `https://buffstreams.tv/embed/${id}`,
     homepage: 'https://buffstreams.tv',
+  },
+  {
+    label: 'Server 5',
+    key: 'streamed',
+    buildUrl: (id: string | number) => `https://streamed.st/embed/${id}`,
+    homepage: 'https://streamed.st',
   },
 ];
 
@@ -496,19 +497,11 @@ export default function SportsPlayer({
           othersLive: Array.isArray(data?.othersLive) ? data.othersLive : [],
         });
 
-        // ROUTE TO THE FIXTURE-LOCKED PLAYER when everything we hold is a
-        // broadcaster/generic channel: those air whatever they scheduled (the
-        // "picked Parma, got tennis" complaint). A team's own channel is
-        // trusted and stays in OUR player. Only routing that happens BEFORE
-        // the first frame — the player is still in preflight at this point.
-        const topTier = data?.liveConfidence?.level;
-        const leadWithExact = exactList.length > 0
-          && data?.matchLive === true
-          && topTier !== 'match';
-        if (leadWithExact) {
-          setMode('iframe');
-          setServerIdx(0);
-        }
+        // RealSSA native-first (owner direction): whenever our own direct
+        // ladder exists, it owns the first frame. The fixture-locked external
+        // embed stays one tap away in the Servers tab as fallback only.
+        // (Previously this routed to the Streamed iframe first — the exact
+        // behaviour users complained about: "picked Parma, got tennis".)
         if (list.length) {
           // MERGE, never replace: the feed's own directSources and the
           // match-sources ladder often contain DIFFERENT broadcasters (e.g. the
@@ -522,11 +515,9 @@ export default function SportsPlayer({
             merged.push(s);
           }
           setSources(merged);
-          // The exact tab wins the first frame. Falling back to `native` here
-          // was the bug that put the WRONG game on screen: the ladder was
-          // re-selected a tick after we routed to the fixture-locked player.
-          // The native ladder stays loaded and one tap away (the server tabs).
-          if (!leadWithExact) setMode('native');
+          // Native ladder owns the first frame; external exact embed is
+          // fallback-only via the Servers tab.
+          setMode('native');
           // A different fixture can reuse the same broadcaster URLs, so the
           // ladder's identity may be unchanged. Always restart cleanly.
           setAllSourcesDead(false);
@@ -544,29 +535,11 @@ export default function SportsPlayer({
     return () => { cancelled = true; };
   }, [directSources, isCategory, teamHome, teamAway, homeCrest, awayCrest, sport, league, title]);
 
-  // EXACTNESS DEFAULT: when a fixture-locked embed exists and the IPTV ladder
-  // is only league-broadcaster/generic confidence, LEAD with the exact embed.
-  // The user clicked THIS match — "the right channel for the league" can be
-  // airing a different game, which is exactly the complaint we are fixing.
-  //
-  // A team's own channel ('match' confidence) is trusted and stays in OUR
-  // player — it is the one channel guaranteed to carry this club's game.
-  //
-  // IMPORTANT: this waits for the exact source to actually EXIST. Routing
-  // before the lookup landed picked `servers[0]` = "Server 1" (a generic
-  // provider homepage) and showed the wrong game — the same bug in a slower
-  // form. It also re-runs when the exact list arrives, so a late lookup still
-  // takes over the first frame.
-  const hasExactSource = exactServers.length > 0 || !!exactEmbedUrl;
-  const exactDefaultFor = useRef<string | null>(null);
-  useEffect(() => {
-    if (!hasExactSource) return;                // nothing exact to play yet
-    if (confidenceLevel === 'match') return;     // team channel found — already exact
-    if (exactDefaultFor.current === exactId) return;
-    exactDefaultFor.current = exactId;
-    setMode('iframe');
-    setServerIdx(0);                            // exact entry is servers[0]
-  }, [exactId, confidenceLevel, hasExactSource]);
+  // Native-first default (owner direction): NEVER auto-route to an external
+  // iframe when our own direct ladder exists. The fixture-locked external
+  // embed remains available via the Servers tab / "Watch exact fixture"
+  // button, and as the automatic mode only when there are no direct sources
+  // at all (handled in the match-sources effect above).
 
   // Keep serverIdx inside bounds when the exact entry appears/disappears.
   useEffect(() => {
@@ -795,11 +768,14 @@ export default function SportsPlayer({
     return () => clearTimeout(t);
   }, [mode, serverIdx, channelId]);
 
-  // Auto-switch to corresponding server if channelId matches a provider key
+  // Auto-switch to corresponding server if channelId matches a provider key.
+  // Resolve by KEY (not position): serversFor() prepends exact tabs, so
+  // hard-coded indexes pointed at the wrong provider.
   useEffect(() => {
-    if (channelId === 'superabbit') setServerIdx(1);
-    else if (channelId === 'strikeout') setServerIdx(2);
-    else if (channelId === 'streamed') setServerIdx(0);
+    if (typeof channelId !== 'string') return;
+    const idx = serversRef.current.findIndex(s => s.key === channelId.trim().toLowerCase());
+    if (idx >= 0) setServerIdx(idx);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [channelId]);
 
   // Reset the CORS bypass when we move to a different source, so each new
