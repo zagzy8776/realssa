@@ -7,7 +7,37 @@ import { Capacitor } from '@capacitor/core';
 // CORS for browser clients, so use it directly on web. Native builds may still
 // override the endpoint with VITE_API_URL.
 const isNative = typeof window !== 'undefined' && Capacitor.isNativePlatform();
-const browserApiOrigin = import.meta.env?.VITE_API_URL || 'https://api.realssanews.com.ng';
+const DEFAULT_API_ORIGIN = 'https://api.realssanews.com.ng';
+
+// Decommissioned API hosts that must never be used, even if a stale
+// VITE_API_URL (set in CI/Vercel/Cloudflare build env) still points at them.
+// The Fly app (realssa-scraper.fly.dev) and the Rust engine host
+// (engine.realssanews.com.ng) are suspended; the only live API is the
+// Northflank-backed origin behind api.realssanews.com.ng.
+const STALE_API_HOSTS = [
+  'realssa-scraper.fly.dev',
+  'realssa-backend.fly.dev',
+  'realssa-engine.fly.dev',
+  'engine.realssanews.com.ng',
+];
+
+const sanitizeApiOrigin = (value?: string | null) => {
+  if (!value) return DEFAULT_API_ORIGIN;
+  const trimmed = value.trim().replace(/\/+$/, '');
+  if (!trimmed) return DEFAULT_API_ORIGIN;
+  try {
+    const { hostname } = new URL(trimmed);
+    if (STALE_API_HOSTS.includes(hostname.toLowerCase())) {
+      console.warn(`[api-base] Ignoring stale VITE_API_URL (${trimmed}); using ${DEFAULT_API_ORIGIN}`);
+      return DEFAULT_API_ORIGIN;
+    }
+    return trimmed;
+  } catch {
+    return trimmed;
+  }
+};
+
+const browserApiOrigin = sanitizeApiOrigin(import.meta.env?.VITE_API_URL);
 
 export const API_BASE_URL = browserApiOrigin;
 

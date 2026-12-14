@@ -1,7 +1,11 @@
 import { useState, useEffect } from 'react';
 import { Globe, Trophy, RefreshCw } from 'lucide-react';
+import { API_BASE_URL } from '@/lib/api-base';
 
-const API = import.meta.env.VITE_API_URL || '/api';
+// Route through the shared (sanitized) API origin instead of a raw
+// VITE_API_URL / relative '/api' prefix, which fails on the Capacitor origin
+// and whenever a stale Fly/engine URL is baked into the build env.
+const API = `${API_BASE_URL}/api`;
 
 interface TeamRow {
   position: number;
