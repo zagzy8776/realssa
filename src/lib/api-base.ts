@@ -11,9 +11,10 @@ const browserApiOrigin = import.meta.env?.VITE_API_URL || 'https://api.realssane
 
 export const API_BASE_URL = browserApiOrigin;
 
-export const RUST_ENGINE_URL = import.meta.env?.MODE === 'development'
-  ? (import.meta.env?.VITE_RUST_ENGINE_URL || 'http://localhost:8080')
-  : 'https://engine.realssanews.com.ng';
+// The standalone Rust engine host (engine.realssanews.com.ng) is decommissioned.
+// /api/render-page, /api/proxy-page and /api/img now live on the main API
+// origin, so this alias simply points at API_BASE_URL for legacy importers.
+export const RUST_ENGINE_URL = API_BASE_URL;
 
 export const apiUrl = (path: string) => {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;

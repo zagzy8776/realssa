@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
+import { apiUrl } from '@/lib/api-base';
 
 const STREAK_KEY = 'user_reading_streak';
 const LONGEST_STREAK_KEY = 'user_longest_streak';
@@ -23,7 +24,7 @@ export function useStreak() {
   const syncStreakWithServer = useCallback(async () => {
     const deviceId = getDeviceId();
     try {
-      const response = await axios.post('/api/users/streak', { deviceId });
+      const response = await axios.post(apiUrl('/api/users/streak'), { deviceId });
       const { currentStreak, longestStreak: longest, lastReadAt } = response.data;
       
       setStreak(currentStreak);
@@ -52,7 +53,7 @@ export function useStreak() {
   const recordRead = useCallback(async () => {
     const deviceId = getDeviceId();
     try {
-      const response = await axios.post('/api/users/streak', { deviceId });
+      const response = await axios.post(apiUrl('/api/users/streak'), { deviceId });
       const { currentStreak, longestStreak: longest, lastReadAt } = response.data;
       
       setStreak(currentStreak);

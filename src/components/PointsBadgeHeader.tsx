@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Award } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
+import { apiUrl } from '@/lib/api-base';
 
 export default function PointsBadgeHeader() {
   const [points, setPoints] = useState<number | null>(null);
@@ -15,7 +16,7 @@ export default function PointsBadgeHeader() {
     }
 
     axios
-      .get(`/api/points/balance?deviceId=${id}`)
+      .get(apiUrl(`/api/points/balance?deviceId=${id}`))
       .then(res => {
         if (res.data && typeof res.data.total_points === 'number') {
           setPoints(res.data.total_points);

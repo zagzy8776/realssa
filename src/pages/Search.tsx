@@ -5,7 +5,7 @@ import { Search as SearchIcon, Sparkles, ChevronDown, ChevronUp, ArrowRight, Ext
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { newsAPI } from '@/lib/api-correct';
+import { API_BASE_URL } from '@/lib/api-base';
 
 interface WebResult {
   title: string;
@@ -84,7 +84,7 @@ export default function Search() {
 
     try {
       const currentOffset = isNewSearch ? 0 : offset + 10;
-      const url = `${newsAPI.baseURL}/api/search/web?q=${encodeURIComponent(query)}&offset=${currentOffset}&limit=10`;
+      const url = `${API_BASE_URL}/api/search/web?q=${encodeURIComponent(query)}&offset=${currentOffset}&limit=10`;
       
       const response = await fetch(url);
       if (!response.ok) throw new Error('Search failed');
@@ -112,7 +112,7 @@ export default function Search() {
   const fetchAIOverview = async (query: string) => {
     setAiLoading(true);
     try {
-      const response = await fetch(`${newsAPI.baseURL}/api/search/ai`, {
+      const response = await fetch(`${API_BASE_URL}/api/search/ai`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query })
@@ -143,7 +143,7 @@ export default function Search() {
     
     setPaaLoading(prev => ({ ...prev, [index]: true }));
     try {
-      const response = await fetch(`${newsAPI.baseURL}/api/search/ai`, {
+      const response = await fetch(`${API_BASE_URL}/api/search/ai`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: question })

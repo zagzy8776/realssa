@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { LogIn, UserPlus, Shield, Smartphone, Mail, Lock, CheckCircle2, ArrowRight, LogOut } from 'lucide-react';
 import { toast } from '@/components/ui/use-toast';
 import axios from 'axios';
+import { apiUrl } from '@/lib/api-base';
 
 export default function AccountAuthCard() {
   const [user, setUser] = useState<{ username?: string; email?: string } | null>(null);
@@ -36,7 +37,7 @@ export default function AccountAuthCard() {
     }
     setLoading(true);
     try {
-      const res = await axios.post('/api/auth/send-otp', { phone });
+      const res = await axios.post(apiUrl('/api/auth/send-otp'), { phone });
       setOtpSent(true);
       toast({ title: 'Verification Code Sent', description: res.data?.message || 'Check your phone for your 6-digit OTP code.' });
     } catch (err: any) {
@@ -54,7 +55,7 @@ export default function AccountAuthCard() {
     }
     setLoading(true);
     try {
-      const res = await axios.post('/api/auth/verify-otp', { phone, code: otp, deviceId });
+      const res = await axios.post(apiUrl('/api/auth/verify-otp'), { phone, code: otp, deviceId });
       if (res.data && res.data.token) {
         localStorage.setItem('realssa_jwt_token', res.data.token);
         const userData = res.data.user || { username: `User-${phone.slice(-4)}`, phone };
@@ -82,7 +83,7 @@ export default function AccountAuthCard() {
     setLoading(true);
     try {
       if (mode === 'signup') {
-        const res = await axios.post('/api/auth/register', { email: username, password, deviceId });
+        const res = await axios.post(apiUrl('/api/auth/register'), { email: username, password, deviceId });
         setRegisteredEmail(username);
         setVerificationSent(true);
         toast({
@@ -90,7 +91,7 @@ export default function AccountAuthCard() {
           description: `Check ${username} inbox to activate your account.`,
         });
       } else {
-        const res = await axios.post('/api/auth/login', { email: username, password, deviceId });
+        const res = await axios.post(apiUrl('/api/auth/login'), { email: username, password, deviceId });
         if (res.data && res.data.token) {
           localStorage.setItem('realssa_jwt_token', res.data.token);
           const userData = res.data.user || { username, email: username };

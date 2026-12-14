@@ -264,29 +264,26 @@ const Index = () => {
       }
     } catch (err) {
       if (request.signal.aborted || servedFromCache) return;
-      // Offline fallback trigger: attempt to load from cached offline Daily Digest
+      // Do not silently replace a failed live request with stale content. A
+      // several-hour-old digest can make a deployment/API outage look like a
+      // healthy but unchanged homepage. Keep the digest only as an explicit
+      // user-retry option in storage; the visible state must explain the live
+      // feed failure and offer refresh.
       let loadedFromCache = false;
       try {
         const offlineData = localStorage.getItem('realssa_offline_digest');
         if (offlineData) {
           const { articles: cachedArticles, timestamp } = JSON.parse(offlineData);
-          if (Array.isArray(cachedArticles) && cachedArticles.length > 0) {
-            setAllArticles(rankFeed(cachedArticles, profileRef.current));
-            setStories(cachedArticles.slice(0, 2));
-            setTrendingArticles(cachedArticles.slice(2, 7));
-            loadedFromCache = true;
-
+          if (Array.isArray(cachedArticles) && cachedArticles.length > 0 && timestamp) {
             const ageHours = Math.floor((Date.now() - timestamp) / 3600000);
-            setError(`Offline Mode. Showing Daily Digest cached ${ageHours} hour(s) ago.`);
+            console.warn(`[Homepage] Live feed failed; stale digest available (${ageHours}h old) but not rendered automatically.`);
           }
         }
       } catch (cacheLoadErr) {
         console.error('Failed to load daily digest cache:', cacheLoadErr);
       }
 
-      if (!loadedFromCache) {
-        setError('Stories temporarily unavailable. Please check your internet connection.');
-      }
+      setError('Live stories are temporarily unavailable. Please pull down to retry.');
 
       if (initialLoading) {
         setInitialLoading(false);

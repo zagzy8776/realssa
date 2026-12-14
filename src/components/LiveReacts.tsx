@@ -54,7 +54,7 @@ export default function LiveReacts({ articleId }: { articleId: string }) {
 
     // Persist reaction to backend
     try {
-      await fetch(`/api/articles/${articleId}/react`, {
+      await fetch(apiUrl(`/api/articles/${articleId}/react`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ emoji: emojiObj.id }),

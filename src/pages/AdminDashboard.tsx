@@ -38,7 +38,7 @@ const AdminDashboard = () => {
       const fetchBroadcasts = async () => {
         try {
           setLoadingBroadcast(true);
-          const response = await fetch('/api/admin/broadcast-text');
+          const response = await fetch(apiUrl('/api/admin/broadcast-text'));
           if (response.ok) {
             const data = await response.json();
             setBroadcasts(data);
@@ -53,7 +53,7 @@ const AdminDashboard = () => {
       const fetchFeedHealth = async () => {
         try {
           setLoadingHealth(true);
-          const response = await fetch('/api/admin/feed-health');
+          const response = await fetch(apiUrl('/api/admin/feed-health'));
           if (response.ok) {
             const data = await response.json();
             setFeedHealth(data);
@@ -515,15 +515,15 @@ const AdminDashboard = () => {
                     This high-res rate card is generated dynamically from today's street parallel exchange rates. Download it to share on your WhatsApp Status, X (Twitter), or Instagram to drive viral traffic.
                   </p>
                   <div className="border rounded-2xl overflow-hidden bg-[#0b0813] p-2 flex justify-center max-w-md mx-auto">
-                    <img 
-                      src="/api/generate/rate-card" 
-                      alt="RealSSA Daily Rate Card" 
+                    <img
+                      src={apiUrl('/api/generate/rate-card')}
+                      alt="RealSSA Daily Rate Card"
                       className="w-full h-auto"
                     />
                   </div>
                   <div className="flex justify-center pt-2">
                     <a
-                      href="/api/generate/rate-card"
+                      href={apiUrl('/api/generate/rate-card')}
                       download="realssa_rate_card.svg"
                       className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-primary text-primary-foreground text-xs font-black hover:bg-primary/95 transition shadow"
                     >

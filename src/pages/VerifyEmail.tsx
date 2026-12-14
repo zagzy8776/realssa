@@ -5,6 +5,7 @@ import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import SEO from '@/components/SEO';
 import axios from 'axios';
+import { apiUrl } from '@/lib/api-base';
 
 export default function VerifyEmail() {
   const [searchParams] = useSearchParams();
@@ -23,7 +24,7 @@ export default function VerifyEmail() {
     }
 
     axios
-      .get(`/api/auth/verify-email?token=${token}`)
+      .get(apiUrl(`/api/auth/verify-email?token=${token}`))
       .then((res) => {
         setSuccess(true);
         setMessage('Your email has been verified successfully! Your account is now fully active.');

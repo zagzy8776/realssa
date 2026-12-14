@@ -3,6 +3,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { cn } from '@/lib/utils';
 import { Image as LucideImage, Loader2, RefreshCw } from 'lucide-react';
 import { imageCandidates, type ImageSize } from '@/lib/image';
+import { apiUrl } from '@/lib/api-base';
 
 interface NewsImageProps {
   src: string | null | undefined;
@@ -117,7 +118,7 @@ export const NewsImage = ({
 
     setRecoveryAttempted(true);
     try {
-      const response = await fetch(imageRecoveryEndpoint, {
+      const response = await fetch(apiUrl(imageRecoveryEndpoint), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

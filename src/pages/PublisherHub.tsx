@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { Globe, Users, FileText, Share2, ArrowLeft, Twitter, Info, HelpCircle } from 'lucide-react';
 import axios from 'axios';
+import { apiUrl } from '@/lib/api-base';
 import { useToast } from "@/hooks/use-toast";
 import NewsCard from '@/components/NewsCard';
 
@@ -56,13 +57,13 @@ export const PublisherHub: React.FC = () => {
       try {
         setLoading(true);
         // 1. Fetch metadata
-        const pubRes = await axios.get(`/api/publishers/${slug}`);
+        const pubRes = await axios.get(apiUrl(`/api/publishers/${slug}`));
         setPublisher(pubRes.data);
 
         // 2. Fetch articles and posts concurrently
         const [artRes, postsRes] = await Promise.all([
-          axios.get(`/api/publishers/${slug}/articles`),
-          axios.get(`/api/publishers/${slug}/posts`),
+          axios.get(apiUrl(`/api/publishers/${slug}/articles`)),
+          axios.get(apiUrl(`/api/publishers/${slug}/posts`)),
         ]);
 
         setArticles(artRes.data);

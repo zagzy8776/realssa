@@ -9,7 +9,9 @@ self.addEventListener('message', (event) => {
 importScripts("https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.sw.js");
 
 // Service Worker for RealSSA News — offline caching & push notifications
-const CACHE_NAME = 'realssa-v8';
+// Bump this whenever the shell or API routing changes. Old cached HTML can
+// otherwise keep booting a previous bundle after a successful deployment.
+const CACHE_NAME = 'realssa-v10';
 const MAX_CACHE_SIZE = 20;
 
 self.addEventListener('install', (event) => {
@@ -105,9 +107,13 @@ self.addEventListener('sync', (event) => {
   if (event.tag === 'background-sync-news') event.waitUntil(syncNewsData());
 });
 
+// API origin — must match API_BASE_URL in src/lib/api-base.ts (service
+// workers cannot import app modules, so this constant is duplicated here).
+const API_ORIGIN = 'https://api.realssanews.com.ng';
+
 async function syncNewsData() {
   try {
-    const response = await fetch('/api/articles');
+    const response = await fetch(`${API_ORIGIN}/api/articles`);
     if (response.ok) await storeNewsData(await response.json());
   } catch (error) {
     console.error('Background sync failed:', error);

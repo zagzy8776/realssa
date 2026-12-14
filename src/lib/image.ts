@@ -1,4 +1,4 @@
-import { RUST_ENGINE_URL } from '@/lib/api-base';
+import { API_BASE_URL } from '@/lib/api-base';
 
 export type ImageSize = 'thumb' | 'card' | 'hero' | 'full';
 
@@ -64,14 +64,15 @@ export function unwrapImageUrl(src: string | null | undefined): string {
 }
 
 /**
- * RealSSA engine proxy — WebP + resize (best when warm).
+ * RealSSA API image proxy — WebP + resize via /api/img on the main API origin.
+ * (Kept under its legacy name for existing importers.)
  */
 export function engineProxyUrl(src: string, size: ImageSize = 'card'): string {
   const absolute = toAbsolute(src);
   const w = WIDTHS[size] ?? 560;
   const q = QUALITY[size] ?? 65;
-  const base = (RUST_ENGINE_URL || 'https://engine.realssanews.com.ng').replace(/\/$/, '');
-  return `${base}/img?url=${encodeURIComponent(absolute)}&w=${w}&q=${q}`;
+  const base = API_BASE_URL.replace(/\/$/, '');
+  return `${base}/api/img?url=${encodeURIComponent(absolute)}&w=${w}&q=${q}`;
 }
 
 /**
@@ -87,7 +88,7 @@ export function weservProxyUrl(src: string, size: ImageSize = 'card'): string {
 /**
  * Primary optimized URL for <img src>.
  * Prefer weserv for speed/reliability under concurrent feed load;
- * engine remains available via engineProxyUrl for retry cascade.
+ * the API image proxy remains available via engineProxyUrl for retry cascade.
  */
 export function optimizeImageUrl(
   src: string | null | undefined,

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Copy, Check, Users, ShieldCheck, Award } from 'lucide-react';
 import axios from 'axios';
+import { apiUrl } from '@/lib/api-base';
 
 export default function UserReferralCard() {
   const [copied, setCopied] = useState(false);
@@ -17,7 +18,7 @@ export default function UserReferralCard() {
 
     // Fetch live ledger balance
     axios
-      .get(`/api/points/balance?deviceId=${id}`)
+      .get(apiUrl(`/api/points/balance?deviceId=${id}`))
       .then(res => {
         if (res.data && typeof res.data.total_points === 'number') {
           setPoints(res.data.total_points);

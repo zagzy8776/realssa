@@ -4,6 +4,7 @@
 // accidentally point at localhost when the site is deployed.
 
 import { Capacitor } from '@capacitor/core';
+import { API_BASE_URL } from './api-base';
 
 const isNative = typeof window !== 'undefined' && Capacitor.isNativePlatform();
 const browserOrigin = typeof window !== 'undefined' ? window.location.origin : '';
@@ -13,7 +14,9 @@ const NEWS_API_URL = isNative
 const SPORTS_API_URL = isNative
   ? (import.meta.env.VITE_SPORTS_API || NEWS_API_URL)
   : (browserOrigin || import.meta.env.VITE_SPORTS_API || NEWS_API_URL);
-const DB_API_URL = import.meta.env.VITE_DB_API || 'http://localhost:3002';
+// DB routes (/api/users…) are served by the main API; fall back to the shared
+// API origin instead of a localhost stub that can never answer in production.
+const DB_API_URL = import.meta.env.VITE_DB_API || (import.meta.env.MODE === 'development' ? 'http://localhost:3002' : API_BASE_URL);
 
 const apiCache: Record<string, { data: any; timestamp: number }> = {};
 const CACHE_DURATION = 5 * 60 * 1000;

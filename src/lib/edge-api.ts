@@ -7,8 +7,12 @@
  * they resolve to capacitor://localhost/api/foo instead of the real server.
  */
 
-// Absolute base URL for all API calls — works in both web browser and Capacitor native app
-const BASE_URL = 'https://realssanews.com.ng';
+import { API_BASE_URL } from './api-base';
+
+// Absolute base URL for all API calls — works in both web browser and Capacitor native app.
+// Delegates to the shared API origin (api.realssanews.com.ng) instead of the
+// bare www host, which does not serve /api/* directly.
+const BASE_URL = API_BASE_URL;
 
 // Cache configuration for different data types
 const CACHE_CONFIG = {

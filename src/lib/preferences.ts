@@ -2,6 +2,8 @@
  * Logs user interaction with a specific news category to build a local recommendation profile.
  * Categories with higher interaction weights are automatically promoted in the feed.
  */
+import { apiUrl } from './api-base';
+
 export async function logCategoryPreference(category: string, weight = 1) {
   if (!category) return;
   try {
@@ -36,7 +38,6 @@ export async function logCategoryPreference(category: string, weight = 1) {
     // Trigger background sync to Neon DB
     const deviceId = localStorage.getItem('realssa_device_uuid');
     if (deviceId) {
-      const { apiUrl } = await import('./api-base');
       fetch(apiUrl('/api/profile/sync'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -61,9 +62,9 @@ export function trackModuleEvent(module: string, action: "click" | "view" | "scr
     const deviceId = localStorage.getItem("realssa_device_uuid") || "";
     if (navigator.sendBeacon) {
       const blob = new Blob([JSON.stringify({ deviceId, ...payload })], { type: "application/json" });
-      navigator.sendBeacon("/api/behavior/report", blob);
+      navigator.sendBeacon(apiUrl("/api/behavior/report"), blob);
     } else {
-      fetch("/api/behavior/report", {
+      fetch(apiUrl("/api/behavior/report"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ deviceId, ...payload }),

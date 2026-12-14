@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   RefreshCw
 } from 'lucide-react';
+import { apiUrl } from '@/lib/api-base';
 
 interface MetricsData {
   kpis: {
@@ -41,7 +42,7 @@ export default function InternalDashboard() {
   const fetchMetrics = async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/internal/metrics');
+      const res = await fetch(apiUrl('/api/internal/metrics'));
       const json = await res.json();
       if (json.success) {
         setData(json);

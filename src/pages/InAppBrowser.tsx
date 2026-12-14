@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
 import { shareContent } from '@/lib/share';
 import { saveOfflineArticle } from '@/lib/ReadingListStore';
-import { API_BASE_URL, apiUrl, RUST_ENGINE_URL } from '@/lib/api-base';
+import { API_BASE_URL, apiUrl } from '@/lib/api-base';
 import RealSSARenderer, { PageData } from '@/components/RealSSARenderer';
 import SEO from '@/components/SEO';
 
@@ -116,9 +116,10 @@ export default function InAppBrowser() {
   const [aiLoading, setAiLoading] = useState(false);
   const [activeSearchTab, setActiveSearchTab] = useState<'all' | 'ai'>('all');
 
-  // Proxy fallback URL builder
+  // Proxy fallback URL builder — proxied pages are served by /api/proxy-page
+  // on the main API origin (the old Rust engine host is decommissioned).
   const proxyUrl = useCallback((url: string) =>
-    `${RUST_ENGINE_URL}/proxy-page?url=${encodeURIComponent(url)}`, []);
+    `${API_BASE_URL}/api/proxy-page?url=${encodeURIComponent(url)}`, []);
 
   // ── Route decision: news article → Reader (Mode C), everything else → native WebView (Mode B)
   // Search result clicks always stay in browser — never route to Reader
@@ -178,7 +179,7 @@ export default function InAppBrowser() {
     const timeout = window.setTimeout(() => request.abort(), 8000);
     let title = getDomain(url);
     try {
-      const res = await fetch(`${RUST_ENGINE_URL}/render-page?url=${encodeURIComponent(url)}`, { signal: request.signal });
+      const res = await fetch(`${API_BASE_URL}/api/render-page?url=${encodeURIComponent(url)}`, { signal: request.signal });
       if (!res.ok) throw new Error('Reader unavailable');
       const data: PageData = await res.json();
       if (pageRequest.current !== request || request.signal.aborted) return;
@@ -1020,7 +1021,7 @@ export default function InAppBrowser() {
                             {/* Thumbnail via /api/img proxy */}
                             <div className="w-16 h-16 rounded-xl overflow-hidden shrink-0 bg-white/5 border border-white/10">
                               <img
-                                src={`${RUST_ENGINE_URL.replace('engine.', 'www.')}/api/img?url=${encodeURIComponent(`https://www.google.com/s2/favicons?sz=128&domain=${r.source}`)}&w=128&q=80`}
+                                src={`${API_BASE_URL}/api/img?url=${encodeURIComponent(`https://www.google.com/s2/favicons?sz=128&domain=${r.source}`)}&w=128&q=80`}
                                 alt=""
                                 className="w-full h-full object-cover"
                                 onError={(e) => {

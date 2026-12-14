@@ -3,6 +3,7 @@
  * Fetches live stream status from African, European, USA & Canadian news channels
  * Uses backend proxy to bypass HTTP referrer restrictions
  */
+import { apiUrl } from './api-base';
 
 // Fallback sample data when API fails or no key provided
 const SAMPLE_LIVE_CHANNELS = [
@@ -33,8 +34,7 @@ export interface LiveChannel {
 export async function fetchLiveChannels(category: string): Promise<LiveChannel[]> {
   try {
     // Try to fetch from backend proxy first
-    const backendUrl = import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000';
-    const response = await fetch(`${backendUrl}/api/youtube/live-channels?category=${category}`);
+    const response = await fetch(apiUrl(`/api/youtube/live-channels?category=${category}`));
     
     if (response.ok) {
       const data = await response.json();
@@ -70,8 +70,7 @@ export function getCategories() {
 // Get trending news videos by search query
 export async function getTrendingNewsVideos(searchQuery: string, maxResults: number = 5): Promise<LiveChannel[]> {
   try {
-    const backendUrl = import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000';
-    const response = await fetch(`${backendUrl}/api/youtube/trending?query=${encodeURIComponent(searchQuery)}&maxResults=${maxResults}`);
+    const response = await fetch(apiUrl(`/api/youtube/trending?query=${encodeURIComponent(searchQuery)}&maxResults=${maxResults}`));
     
     if (response.ok) {
       const data = await response.json();
