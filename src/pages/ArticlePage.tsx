@@ -700,9 +700,9 @@ const ArticlePage = () => {
             <div className="mt-12 border-t border-border pt-8">
               <ProphecyCard
                 matchId={article.id}
-                homeTeam={article.homeTeam}
-                awayTeam={article.awayTeam}
-                competition={article.competition}
+                homeTeam={(article as any).homeTeam}
+                awayTeam={(article as any).awayTeam}
+                competition={(article as any).competition}
                 className="w-full"
               />
             </div>

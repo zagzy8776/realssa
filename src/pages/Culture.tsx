@@ -31,6 +31,10 @@ const Culture = () => {
     };
 
     fetchCultureArticles();
+
+    // Auto-refresh every 30 minutes so users see new articles without hard-refreshing
+    const interval = setInterval(fetchCultureArticles, 30 * 60 * 1000);
+    return () => clearInterval(interval);
   }, []);
 
   return (

@@ -86,8 +86,8 @@ const HorizontalScrollFeed = ({ title, articles }: HorizontalScrollFeedProps) =>
             </>
           );
 
-          const internalReadUrl = article.externalLink || article.external_link
-            ? `/read?url=${encodeURIComponent(article.externalLink || article.external_link)}&category=${encodeURIComponent(article.category || 'news')}&id=${encodeURIComponent(article.id || '')}`
+          const internalReadUrl = article.externalLink
+            ? `/read?url=${encodeURIComponent(article.externalLink)}&category=${encodeURIComponent(article.category || 'news')}&id=${encodeURIComponent(article.id || '')}`
             : `/article/${article.id}`;
 
           return (
