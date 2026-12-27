@@ -3040,10 +3040,25 @@ app.get('/api/cron/sports', async (req, res) => {
     try {
       const { pollMatches, fetchAndCacheStandings } = require('./services/sportsBot');
       const { refreshLiveFeed } = require('./services/liveFeedService');
+      const { runFlashScoreStandings } = require('./services/flashScoreStandings');
       if (standings === 'true') {
         console.log('[sportsCron] Starting standings update...');
-        await fetchAndCacheStandings(pool);
-        console.log('[sportsCron] Standings update completed successfully');
+        // ── Two-source standings: football-data.org (keyed) FIRST, then
+        // FlashScore.mobi as the key-free fallback. FlashScore fills any
+        // league football-data missed (off-season, missing key, no slug).
+        // Both write to the same league_tables the standings endpoint reads,
+        // so whichever answers last wins — and a dead source never blanks the
+        // table because the other already wrote.
+        const results = await Promise.allSettled([
+          fetchAndCacheStandings(pool),
+          runFlashScoreStandings(pool),
+        ]);
+        results.forEach((r, i) => {
+          const label = i === 0 ? 'football-data.org' : 'FlashScore.mobi';
+          if (r.status === 'fulfilled') console.log(`[sportsCron] ✅ ${label} standings done`);
+          else console.warn(`[sportsCron] ⚠️ ${label} standings failed: ${r.reason?.message}`);
+        });
+        console.log('[sportsCron] Standings update completed');
       } else {
         console.log('[sportsCron] Starting match polling + live feed crawl...');
         await Promise.allSettled([
