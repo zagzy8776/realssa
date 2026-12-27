@@ -37,7 +37,11 @@ export default function MovieRail({ headline, category }: { headline: string; ca
     queryFn: async ({ signal }) => normalizeFeedMatches(await load('/api/sports/matches', signal)),
   });
   const relevance = (names: string[]) => names.filter(name => name && topic.includes(name.toLowerCase())).length;
-  const live = sports ? (matches.data || []).filter(m => m.isLive && (m.directSources.length || m.exactEmbedUrl) && m.home && m.away)
+  const validTeam = (value: unknown) => {
+    const name = String(value || '').trim();
+    return name.length > 0 && !/^(home|away)(\s+team)?$/i.test(name);
+  };
+  const live = sports ? (matches.data || []).filter(m => m.isLive && (m.directSources.length || m.exactEmbedUrl) && validTeam(m.home) && validTeam(m.away))
     .sort((a, b) => relevance([b.home, b.away, b.league]) - relevance([a.home, a.away, a.league])).slice(0, 3) : [];
   const genre = /crime|police|arrest/.test(topic) ? 80 : /tech|space|science/.test(topic) ? 878 : sports ? 99 : undefined;
   const score = (m: Movie) => relevance([m.title]) * 2 + Number(genre !== undefined && !!m.genre_ids?.includes(genre));
