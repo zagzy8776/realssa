@@ -19,6 +19,7 @@ const Index = lazy(() => import("./pages/Index"));
 const ForYou               = lazy(() => import("./pages/ForYou"));
 const CinemaHub            = lazy(() => import("./pages/CinemaHub"));
 const VideoNews            = lazy(() => import("./pages/VideoNews"));
+const TV                   = lazy(() => import("./pages/TV"));
 const Sports               = lazy(() => import("./pages/Sports"));
 const MatchCentrePage      = lazy(() => import("./pages/MatchCentrePage"));
 const LocationHub         = lazy(() => import("./pages/LocationHub"));
@@ -126,6 +127,7 @@ const router = createBrowserRouter(
       <Route path="/cinema" element={<CinemaHub />} />
       <Route path="/video-news" element={<VideoNews />} />
       <Route path="/live-tv" element={<VideoNews />} />
+      <Route path="/tv" element={<TV />} />
       <Route path="/sports" element={<Sports />} />
       <Route path="/sports/match/:matchId" element={<MatchCentrePage />} />
       <Route path="/ghana" element={<Ghana />} />
