@@ -55,6 +55,62 @@ function fuzzyMatch(a, b) {
   return 0;
 }
 
+// ══════════════════════════════════════════════════════════════════════════
+//  PHASE 4 — CROSS-STYLE MERGE (the "combiner")
+// ══════════════════════════════════════════════════════════════════════════
+// The same match appears in Sofascore + ESPN + Streamed + RockyVideo +
+// StreamFree + LiveScore + OneFootball. The old code deduped by team-pair key
+// and KEPT THE FIRST — so a source with a crest + score + embed lost to one
+// with neither. This merge keeps the BEST of every field across all sources
+// for the same fixture: crests from one, score from another, embed/stream from
+// a third. The result is richer than any single source.
+
+/** Canonical fixture key: sorted normalised team pair, so "A vs B" ≡ "B vs A". */
+function fixtureKey(home, away) {
+  const a = normalizeTeam(home), b = normalizeTeam(away);
+  if (!a && !b) return '';
+  return [a, b].sort().join('|');
+}
+
+/** True when a value is "present enough" to keep (non-empty, not a placeholder). */
+function hasValue(v) {
+  if (v == null) return false;
+  if (typeof v === 'string') return v.trim().length > 0 && !/^(home|away)( team)?$/i.test(v.trim());
+  if (typeof v === 'number') return Number.isFinite(v);
+  return true;
+}
+
+/**
+ * Merge a list of raw crawled events into one entry per fixture, keeping the
+ * best field from every source. Returns merged events shaped like the crawler
+ * output (id/home/away/crest/score/embedUrl/source/... + _sources[] audit).
+ */
+function mergeCrawledEvents(events) {
+  const byKey = new Map();
+  for (const ev of events) {
+    if (!ev.title && !ev.home && !ev.away) continue;
+    const key = fixtureKey(ev.home, ev.away) || `__title__:${normalizeTeam(ev.title)}`;
+    if (!key) continue;
+    const existing = byKey.get(key);
+    if (!existing) { byKey.set(key, { ...ev, _sources: [ev.source || 'crawl'] }); continue; }
+    const m = existing;
+    if (!hasValue(m.homeCrest) && hasValue(ev.homeCrest)) m.homeCrest = ev.homeCrest;
+    if (!hasValue(m.awayCrest) && hasValue(ev.awayCrest)) m.awayCrest = ev.awayCrest;
+    if (!hasValue(m.score) && hasValue(ev.score)) m.score = ev.score;
+    if (m.homeScore == null && ev.homeScore != null) m.homeScore = ev.homeScore;
+    if (m.awayScore == null && ev.awayScore != null) m.awayScore = ev.awayScore;
+    if (!hasValue(m.kickoff) && hasValue(ev.kickoff)) m.kickoff = ev.kickoff;
+    if (!hasValue(m.league) && hasValue(ev.league)) m.league = ev.league;
+    if (!hasValue(m.sport) && hasValue(ev.sport)) m.sport = ev.sport;
+    if (!hasValue(m.embedUrl) && hasValue(ev.embedUrl)) m.embedUrl = ev.embedUrl;
+    if (ev.isLive !== false) m.isLive = true;
+    const src = ev.source || 'crawl';
+    if (!m._sources.includes(src)) m._sources.push(src);
+    byKey.set(key, m);
+  }
+  return [...byKey.values()];
+}
+
 // ── Crawler 1: Sofascore (all sports) ──
 async function crawlSofascore(sport) {
   try {
@@ -246,14 +302,10 @@ async function buildLiveSportsFeed(options = {}) {
     else deadCrawlers++;
   }
 
-  const seen = new Set();
-  const unique = [];
-  for (const ev of allEvents) {
-    const key = `${normalizeTeam(ev.home||'')}|${normalizeTeam(ev.away||'')}`;
-    if (!ev.title && !ev.home && !ev.away) continue;
-    if (seen.has(key)) continue;
-    seen.add(key); unique.push(ev);
-  }
+  // ── PHASE 4: cross-style merge (keeps the BEST field from every source for
+  // the same fixture, instead of keeping the first). The old dedup dropped
+  // crests/scores/embeds that a later source had; the merge keeps them.
+  const unique = mergeCrawledEvents(allEvents);
 
   let channels = [];
   try { const { getIptvChannels } = require('./sportsStreamService'); channels = await getIptvChannels(); }
@@ -358,6 +410,6 @@ function startTvFeedScheduler(intervalMs = 60*1000) {
 module.exports = {
   buildLiveSportsFeed, getLiveSportsFeed, refreshLiveFeed, startTvFeedScheduler,
   signStreamUrl, verifyStreamToken, signFeed, verifyFeedSignature,
-  isTodayKickoff, todayScoped, withRetry,
-  _test: { crawlSofascore, crawlEspn, crawlStreamed, crawlRockyVideo, crawlStreamFree, crawlLiveScore, crawlOneFootball, crawlSofascoreMulti, normalizeTeam, fuzzyMatch },
+  isTodayKickoff, todayScoped, withRetry, mergeCrawledEvents, fixtureKey, hasValue,
+  _test: { crawlSofascore, crawlEspn, crawlStreamed, crawlRockyVideo, crawlStreamFree, crawlLiveScore, crawlOneFootball, crawlSofascoreMulti, normalizeTeam, fuzzyMatch, mergeCrawledEvents, fixtureKey, hasValue },
 };

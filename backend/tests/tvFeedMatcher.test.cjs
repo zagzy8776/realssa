@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const {
   signStreamUrl, verifyStreamToken, signFeed, verifyFeedSignature,
   buildLiveSportsFeed, getLiveSportsFeed, startTvFeedScheduler,
+  mergeCrawledEvents, fixtureKey, hasValue,
   _test,
 } = require('../services/tvFeedMatcher');
 
@@ -86,6 +87,8 @@ describe('signFeed / verifyFeedSignature', () => {
     assert.equal(verifyFeedSignature({ count: 0, matches: [] }), false);
     assert.equal(verifyFeedSignature(null), false);
   });
+});
+
 // ═══════════════════════════════════════════════════════════════════════════
 //  2. Team Name Normalization & Fuzzy Matching
 // ═══════════════════════════════════════════════════════════════════════════
@@ -113,6 +116,8 @@ describe('fuzzyMatch', () => {
   test('strong partial match scores 8 (shared 2+ words)', () => {
     assert.equal(fuzzyMatch('Real Madrid Castilla', 'Real Madrid'), 8);
   });
+});
+
 // ═══════════════════════════════════════════════════════════════════════════
 //  3. Crawler Output Shape Validation
 // ═══════════════════════════════════════════════════════════════════════════
@@ -173,17 +178,109 @@ describe('buildLiveSportsFeed', () => {
 // ═══════════════════════════════════════════════════════════════════════════
 //  5. Deduplication
 // ═══════════════════════════════════════════════════════════════════════════
-describe('Feed deduplication', () => {
-  test('no duplicate team pairs in the feed', async () => {
-    const feed = await buildLiveSportsFeed({ limit: 20 });
-    const pairs = new Set();
-    for (const m of feed.matches) {
-      const key = `${normalizeTeam(m.home||'')}|${normalizeTeam(m.away||'')}`;
-      if (m.home && m.away) assert.equal(pairs.has(key), false, `Duplicate: ${m.home} vs ${m.away}`);
-      pairs.add(key);
-    }
+//  6. PHASE 4 — Cross-Style Merge (the combiner)
+// ═══════════════════════════════════════════════════════════════════════════
+describe('fixtureKey / hasValue helpers', () => {
+  test('fixtureKey is order-independent (A vs B ≡ B vs A)', () => {
+    assert.equal(fixtureKey('Arsenal', 'Chelsea'), fixtureKey('Chelsea', 'Arsenal'));
+    assert.equal(fixtureKey('Real Madrid', 'Barcelona'), fixtureKey('Barcelona', 'Real Madrid'));
+  });
+
+  test('fixtureKey distinguishes different pairings', () => {
+    assert.notEqual(fixtureKey('Arsenal', 'Chelsea'), fixtureKey('Arsenal', 'Liverpool'));
+  });
+
+  test('hasValue rejects placeholders and nullish', () => {
+    assert.equal(hasValue('Home Team'), false);
+    assert.equal(hasValue('Away Team'), false);
+    assert.equal(hasValue(null), false);
+    assert.equal(hasValue(undefined), false);
+    assert.equal(hasValue(''), false);
+    assert.equal(hasValue('   '), false);
+  });
+
+  test('hasValue accepts real values', () => {
+    assert.equal(hasValue('Arsenal'), true);
+    assert.equal(hasValue('2-1'), true);
+    assert.equal(hasValue(0), true);
+    assert.equal(hasValue(NaN), false);
   });
 });
+
+describe('mergeCrawledEvents (cross-style merge)', () => {
+  test('merges the same fixture from two sources into one', () => {
+    const merged = mergeCrawledEvents([
+      { id: 'a', home: 'Arsenal', away: 'Chelsea', source: 'sofascore', isLive: true },
+      { id: 'b', home: 'Arsenal', away: 'Chelsea', source: 'espn', isLive: true },
+    ]);
+    assert.equal(merged.length, 1);
+    assert.deepEqual(merged[0]._sources.sort(), ['espn', 'sofascore']);
+  });
+
+  test('keeps the best crest from whichever source has it', () => {
+    const merged = mergeCrawledEvents([
+      { id: 'a', home: 'Arsenal', away: 'Chelsea', homeCrest: null, awayCrest: null, source: 'sofascore' },
+      { id: 'b', home: 'Arsenal', away: 'Chelsea', homeCrest: 'https://c.test/57.png', awayCrest: 'https://c.test/61.png', source: 'espn' },
+    ]);
+    assert.equal(merged.length, 1);
+    assert.equal(merged[0].homeCrest, 'https://c.test/57.png');
+    assert.equal(merged[0].awayCrest, 'https://c.test/61.png');
+  });
+
+  test('keeps the score from a source that has it', () => {
+    const merged = mergeCrawledEvents([
+      { id: 'a', home: 'Arsenal', away: 'Chelsea', score: null, source: 'sofascore' },
+      { id: 'b', home: 'Arsenal', away: 'Chelsea', score: '2-1', source: 'espn' },
+    ]);
+    assert.equal(merged[0].score, '2-1');
+  });
+
+  test('keeps the embed URL from a source that has it', () => {
+    const merged = mergeCrawledEvents([
+      { id: 'a', home: 'Arsenal', away: 'Chelsea', embedUrl: null, source: 'sofascore' },
+      { id: 'b', home: 'Arsenal', away: 'Chelsea', embedUrl: 'https://embed.test/x', source: 'streamed' },
+    ]);
+    assert.equal(merged[0].embedUrl, 'https://embed.test/x');
+  });
+
+  test('reversed team order still merges (B vs A ≡ A vs B)', () => {
+    const merged = mergeCrawledEvents([
+      { id: 'x', home: 'Chelsea', away: 'Arsenal', source: 'livescore' },
+      { id: 'y', home: 'Arsenal', away: 'Chelsea', source: 'espn' },
+    ]);
+    assert.equal(merged.length, 1);
+    assert.deepEqual(merged[0]._sources.sort(), ['espn', 'livescore']);
+  });
+
+  test('does not overwrite an existing crest with a later empty one', () => {
+    const merged = mergeCrawledEvents([
+      { id: 'a', home: 'Arsenal', away: 'Chelsea', homeCrest: 'https://c.test/57.png', source: 'espn' },
+      { id: 'b', home: 'Arsenal', away: 'Chelsea', homeCrest: null, source: 'sofascore' },
+    ]);
+    assert.equal(merged[0].homeCrest, 'https://c.test/57.png');
+  });
+
+  test('marks live when ANY source says live', () => {
+    const merged = mergeCrawledEvents([
+      { id: 'a', home: 'Arsenal', away: 'Chelsea', isLive: false, source: 'sofascore' },
+      { id: 'b', home: 'Arsenal', away: 'Chelsea', isLive: true, source: 'espn' },
+    ]);
+    assert.equal(merged[0].isLive, true);
+  });
+
+  test('events with no teams fall back to title-key dedup', () => {
+    const merged = mergeCrawledEvents([
+      { id: 'a', title: 'Sky Sports F1 Live', home: null, away: null, source: 'espn' },
+      { id: 'b', title: 'Sky Sports F1 Live', home: null, away: null, source: 'rocky' },
+    ]);
+    assert.equal(merged.length, 1);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  7. fuzzyMatch edge cases (moved out of the dedup describe block)
+// ═══════════════════════════════════════════════════════════════════════════
+describe('fuzzyMatch edge cases', () => {
   test('no match scores 0', () => {
     assert.equal(fuzzyMatch('Chelsea', 'Bayern Munich'), 0);
   });
@@ -194,5 +291,4 @@ describe('Feed deduplication', () => {
   test('short tokens (< 3 chars) are ignored', () => {
     assert.equal(fuzzyMatch('FC Barcelona', 'CD Lokomotiv'), 0);
   });
-});
 });
