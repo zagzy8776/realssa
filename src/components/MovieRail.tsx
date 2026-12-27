@@ -53,7 +53,7 @@ export default function MovieRail({ headline, category }: { headline: string; ca
          const label = `${m.home} vs ${m.away}`;
          return <Link key={m.id} to={`/cinema?match=${encodeURIComponent(m.id)}`} className="flex items-center justify-between gap-4 border-b border-border py-3">
          <span>{label}</span><span className="shrink-0 text-sm font-semibold text-primary">Watch live</span>
-      </Link>)}</section>}
+       </Link>})}</section>}
     {picks.length > 0 && <section><h3 className="mb-3 font-bold">Movies to watch</h3>
       <div className="flex gap-3 overflow-x-auto pb-2">{picks.map(movie => {
         const poster = movie.r2_poster_url || (movie.poster_path && 'https://image.tmdb.org/t/p/w185' + movie.poster_path);
