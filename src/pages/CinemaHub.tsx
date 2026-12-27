@@ -1,3 +1,6 @@
+// CinemaHub — movies, live news, and live sports in one hub.
+// The sports tab renders the Google-style stacked-row lineup (MatchRow) with a
+// featured MatchCard hero; see backend/services/tvFeedMatcher.js for the feed.
 import { imageCandidates } from '@/lib/image';
 import React, { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { useLocation } from 'react-router-dom';
