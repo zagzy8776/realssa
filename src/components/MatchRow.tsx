@@ -93,6 +93,7 @@ export default function MatchRow({ match, onOpen, onWatch, onHighlights, variant
     <article
       role="button"
       tabIndex={0}
+      data-match-id={match.id}
       onClick={handleActivate}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleActivate(); } }}
       className={`group relative cursor-pointer overflow-hidden rounded-2xl border border-white/[0.09] bg-[#111827] transition duration-200 hover:-translate-y-0.5 hover:border-amber-400/40 hover:shadow-xl hover:shadow-black/20 ${compact ? 'p-3' : 'p-4'}`}
