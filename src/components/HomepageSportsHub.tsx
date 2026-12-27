@@ -15,11 +15,12 @@ import MatchRow from '@/components/MatchRow';
 // the identical handoff payload CinemaHub's deep-link effect expects.
 function useMatchHandoff() {
   const navigate = useNavigate();
-  return (match: FeedMatch) => navigate(`/cinema?match=${encodeURIComponent(match.id)}`, {
-    state: { sportsMatch: {
+  return (match: FeedMatch) => navigate(`/tv?matchId=${encodeURIComponent(match.id)}`, {
+    state: { tvMatch: {
       id: match.id, event: match.event, home: match.home, away: match.away,
       homeCrest: match.homeCrest, awayCrest: match.awayCrest, league: match.league,
       sport: match.sport, kickoff: match.kickoff, exactEmbedUrl: match.exactEmbedUrl,
+      directSources: match.directSources, isLive: match.isLive,
     } },
   });
 }
@@ -277,7 +278,13 @@ export default function HomepageSportsHub() {
 
   const liveMatches = matches
     .filter(m => m.isLive)
-    .sort((a, b) => Number(b.directSources.length > 0 || !!b.exactEmbedUrl) - Number(a.directSources.length > 0 || !!a.exactEmbedUrl))
+    .sort((a, b) => {
+      // Prefer matches with actual scores over channels
+      const aScore = a.score && a.score !== 'vs' ? 1 : 0;
+      const bScore = b.score && b.score !== 'vs' ? 1 : 0;
+      if (bScore !== aScore) return bScore - aScore;
+      return Number(b.directSources.length > 0 || !!b.exactEmbedUrl) - Number(a.directSources.length > 0 || !!a.exactEmbedUrl);
+    })
     .slice(0, 12);
 
   const upcomingMatches = matches
@@ -310,24 +317,47 @@ export default function HomepageSportsHub() {
         </div>
       </div>
 
+      {/* ── LIVE SCORE TICKER ── */}
+      {liveMatches.length > 0 && (
+        <div className="mb-3 overflow-hidden rounded-2xl border border-red-500/20 bg-gradient-to-r from-red-950/40 via-red-900/20 to-red-950/40">
+          <div className="flex items-center gap-4 overflow-x-auto px-4 py-2.5 scrollbar-hide">
+            <span className="sticky left-0 z-10 mr-2 flex shrink-0 items-center gap-2 rounded-full bg-red-600 px-3 py-1 text-[10px] font-black uppercase tracking-wider text-white">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-white" /> LIVE
+            </span>
+            {liveMatches.slice(0, 8).map(m => {
+              const score = m.score && m.score !== 'vs' ? m.score : '⚽';
+              return (
+                <button key={m.id} type="button" onClick={() => handoffMatch(m)}
+                  className="flex shrink-0 items-center gap-2.5 rounded-xl bg-white/[0.06] px-3 py-1.5 text-left transition hover:bg-white/10 hover:scale-[1.02]">
+                  <span className="max-w-[80px] truncate text-xs font-bold text-white">{m.home || ''}</span>
+                  <span className="min-w-[28px] text-center font-black tabular-nums text-amber-300">{score}</span>
+                  <span className="max-w-[80px] truncate text-xs font-bold text-white">{m.away || ''}</span>
+                </button>
+              );
+            })}
+            <span className="shrink-0 text-[10px] text-red-300/70">{liveMatches.length} matches live</span>
+          </div>
+        </div>
+      )}
+
       {/* Main grid: Weather (1 col) + Live matches (3 cols) */}
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-4">
         <div className="lg:col-span-1"><WeatherCard weather={weather} loading={weatherLoading} /></div>
         <div className="lg:col-span-3">
           {loading ? (
-            <div className="flex min-h-[92px] items-center gap-3 overflow-hidden">
-              {[1, 2, 3].map(i => <div key={i} className="h-[92px] w-[220px] shrink-0 animate-pulse rounded-2xl border border-white/5 bg-white/[0.04]" />)}
+            <div className="flex min-h-[140px] items-center gap-3 overflow-hidden">
+              {[1, 2, 3].map(i => <div key={i} className="h-[120px] w-[250px] shrink-0 animate-pulse rounded-2xl border border-white/5 bg-white/[0.04]" />)}
             </div>
           ) : liveMatches.length > 0 ? (
             <div>
               <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-red-400">
                 <span className="mr-1.5 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-red-500 align-middle" />
-                Live Now ({liveMatches.length})
+                Live Now ({liveMatches.length}) — Click to watch on RealSSA TV
               </h3>
               <div className="flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2 scrollbar-hide">
                 {liveMatches.map(match => (
-                  <div key={match.id} className="w-[300px] shrink-0 snap-start">
-                    <MatchRow match={match} onWatch={handoffMatch} variant="compact" />
+                  <div key={match.id} className="w-[320px] shrink-0 snap-start">
+                    <MatchRow match={match} onWatch={handoffMatch} variant="default" />
                   </div>
                 ))}
               </div>
@@ -339,14 +369,14 @@ export default function HomepageSportsHub() {
               </h3>
               <div className="flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2 scrollbar-hide">
                 {upcomingMatches.slice(0, 4).map(match => (
-                  <div key={match.id} className="w-[300px] shrink-0 snap-start">
-                    <MatchRow match={match} onWatch={handoffMatch} variant="compact" />
+                  <div key={match.id} className="w-[320px] shrink-0 snap-start">
+                    <MatchRow match={match} onWatch={handoffMatch} variant="default" />
                   </div>
                 ))}
               </div>
             </div>
           ) : (
-            <div className="flex min-h-[92px] flex-col items-center justify-center rounded-2xl border border-dashed border-white/10 bg-white/[0.02] p-3 text-center">
+            <div className="flex min-h-[120px] flex-col items-center justify-center rounded-2xl border border-dashed border-white/10 bg-white/[0.02] p-3 text-center">
               <Trophy className="h-5 w-5 text-slate-600" />
               <p className="mt-1 text-xs font-semibold text-slate-400">Sports fixtures loading</p>
             </div>

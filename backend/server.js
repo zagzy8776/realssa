@@ -3252,6 +3252,70 @@ app.get('/api/streams', async (req, res) => {
   }
 });
 
+// ── Live Scores endpoint (used by HomepageSportsHub ticker & LiveScores widget) ──
+// Returns the same feed as /api/sports/matches but structured as a lightweight
+// live-scores-only list the homepage can render immediately. Also used by the
+// edge-api.ts fetchLiveScores() which expects fast, small payloads.
+app.get('/api/scores', async (req, res) => {
+  try {
+    const { getLiveSportsFeed } = require('./services/tvFeedMatcher');
+    const feed = await getLiveSportsFeed({ limit: 20 });
+    const live = (feed && feed.matches ? feed.matches.filter(function(m) { return m.isLive; }) : []);
+    res.set('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+    res.json({
+      generatedAt: feed ? feed.generatedAt : new Date().toISOString(),
+      count: live.length,
+      matches: live.slice(0, 15).map(function(m) { return ({
+        id: m.id, event: m.event, sport: m.sport, league: m.league,
+        home: m.home, away: m.away,
+        homeCrest: m.homeCrest, awayCrest: m.awayCrest,
+        homeScore: m.homeScore, awayScore: m.awayScore,
+        score: m.score,
+        isLive: true, status: m.status,
+        directSources: (m.directSources && m.directSources.slice) ? m.directSources.slice(0, 2) : [],
+      })}),
+    });
+  } catch (err) {
+    console.error('[Scores] Error:', err.message);
+    res.json({ count: 0, matches: [] });
+  }
+});
+
+// ── Featured live match for homepage hero ──
+// Returns the single best live match on the platform (playable .m3u8, highest
+// confidence) so the homepage can show a "Watch Now" hero card.
+app.get('/api/sports/live/featured', async (req, res) => {
+  try {
+    const { getLiveSportsFeed } = require('./services/tvFeedMatcher');
+    const feed = await getLiveSportsFeed({ limit: 20 });
+    const liveMatches = (feed && feed.matches ? feed.matches.filter(function(m) { return m.isLive; }) : []);
+    const ranked = liveMatches.sort(function(a, b) {
+      var aHas = a.directSources && a.directSources.some(function(s) { return s.url && s.url.indexOf('.m3u8') >= 0; }) ? 1 : 0;
+      var bHas = b.directSources && b.directSources.some(function(s) { return s.url && s.url.indexOf('.m3u8') >= 0; }) ? 1 : 0;
+      if (bHas !== aHas) return bHas - aHas;
+      var aScore = a.score && a.score !== 'vs' ? 1 : 0;
+      var bScore = b.score && b.score !== 'vs' ? 1 : 0;
+      return bScore - aScore;
+    });
+    var best = ranked[0] || null;
+    if (!best) return res.json({ match: null });
+    res.set('Cache-Control', 'public, max-age=30');
+    res.json({
+      match: {
+        id: best.id, event: best.event, home: best.home, away: best.away,
+        homeCrest: best.homeCrest, awayCrest: best.awayCrest,
+        league: best.league, sport: best.sport, score: best.score,
+        isLive: true,
+        directSources: best.directSources && best.directSources.slice ? best.directSources.slice(0, 3) : [],
+        liveConfidence: best.liveConfidence || null,
+      },
+    });
+  } catch (err) {
+    console.error('[Featured Live] Error:', err.message);
+    res.json({ match: null });
+  }
+});
+
 // Sports health endpoint — reports whether the bot can run
 app.get('/api/sports/health', async (req, res) => {
   try {

@@ -114,12 +114,14 @@ export default function Sports() {
   };
 
   const openWatch = (match: FeedMatch) => {
-    navigate(`/cinema?match=${encodeURIComponent(match.id)}`, {
-      state: { sportsMatch: {
+    navigate(`/tv?matchId=${encodeURIComponent(match.id)}`, {
+      state: { tvMatch: {
         id: match.id, event: match.event, home: match.home, away: match.away,
         homeCrest: match.homeCrest, awayCrest: match.awayCrest,
         league: match.league, sport: match.sport, kickoff: match.kickoff,
         exactEmbedUrl: match.exactEmbedUrl,
+        directSources: match.directSources,
+        isLive: match.isLive,
       } },
     });
   };

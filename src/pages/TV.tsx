@@ -5,6 +5,7 @@ import { fetchWithRetry } from '@/lib/fetchWithRetry';
 import { HlsPlayer } from '@/components/HlsPlayer';
 import MatchRow from '@/components/MatchRow';
 import type { FeedMatch, FeedConfidence, FeedDirectSource } from '@/lib/sportsMatchNormalize';
+import { useLocation } from 'react-router-dom';
 
 type TvLiveMatch = {
   id: string;
@@ -153,7 +154,7 @@ export default function TV() {
   const [streams, setStreams] = useState<TvStream[]>(readCachedStreams);
   const [liveFeed, setLiveFeed] = useState<TvLiveMatch[]>(readCachedLiveFeed);
   const [feedStale, setFeedStale] = useState(false);
-  const [selectedChannel, setSelectedChannel] = useState<TvChannel | null>(CHANNELS[0]);
+  const [selectedChannel, setSelectedChannel] = useState<TvChannel | null>(null);
   const [selectedStream, setSelectedStream] = useState<TvStream | null>(null);
   const [loading, setLoading] = useState(true);
   const [focusedIndex, setFocusedIndex] = useState(0);
@@ -162,6 +163,8 @@ export default function TV() {
   const [error, setError] = useState<string | null>(null);
   const [clock, setClock] = useState(() => new Date());
   const controlTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const location = useLocation();
+  const handoffDone = useRef(false);
 
   const items = useMemo(() => [
     ...CHANNELS.map(channel => ({ kind: 'channel' as const, id: channel.id, channel })),
@@ -255,6 +258,13 @@ export default function TV() {
   // forever with no reconnect signal). We track staleness explicitly so the
   // UI can show a "reconnecting" hint instead of pretending everything is
   // fresh when every crawler is down.
+  //
+  // AUTO-PLAY: the moment a healthy feed lands and the user has NOT picked a
+  // match yet, open the TOP live match in the main player. Without this the
+  // TV defaulted to a France-24 news channel and users landed on news instead
+  // of the live game — "matches are ending, I'm losing people". Now the first
+  // frame is a real match, and a failing stream cascades via the player.
+  const autoPlayedRef = useRef(false);
   const loadLiveFeed = useCallback(async () => {
     try {
       const response = await fetchWithRetry(apiUrl('/api/tv/live-sports-feed?limit=30'), 1);
@@ -266,6 +276,12 @@ export default function TV() {
         setLiveFeed(matches);
         writeCachedLiveFeed(matches);
         setFeedStale(!healthy);
+        // Auto-play the top live match once, on first healthy load, unless the
+        // user already picked something. playTvMatch prefers a streamable .m3u8.
+        if (!autoPlayedRef.current && !selectedStream && !selectedChannel?.embedUrl) {
+          const top = matches.find(m => m.isLive) || matches[0];
+          if (top) { autoPlayedRef.current = true; playTvMatch(top); }
+        }
       } else if (!healthy) {
         // Zero matches AND unhealthy: keep whatever we have, flag it stale.
         setFeedStale(true);
@@ -275,13 +291,62 @@ export default function TV() {
       // the UI can tell the user it is reconnecting rather than lying.
       setFeedStale(true);
     }
-  }, []);
+  }, [playTvMatch, selectedStream, selectedChannel]);
 
   useEffect(() => {
     loadLiveFeed();
     const timer = window.setInterval(loadLiveFeed, 60_000);
     return () => window.clearInterval(timer);
   }, [loadLiveFeed]);
+
+  // ── URL param handoff: match clicked from Sports page / Homepage → TV ──
+  // Reads ?matchId= and state.tvMatch, then opens that match in the player.
+  // Runs once on first healthy feed load.
+  useEffect(() => {
+    if (handoffDone.current || selectedStream) return;
+    const params = new URLSearchParams(location.search);
+    const matchId = params.get('matchId');
+    const handoff = (location.state as { tvMatch?: Record<string, unknown> } | null)?.tvMatch;
+    if (!matchId && !handoff) return;
+    const feed = liveFeed;
+    if (!feed.length && !handoff) return;
+    // Try to find the match in the current feed by id
+    const target = matchId ? feed.find(m => m.id === matchId) : null;
+    if (target) {
+      handoffDone.current = true;
+      playTvMatch(target);
+      // Clear the params so refresh doesn't re-handoff
+      window.history.replaceState({}, '', '/tv');
+      return;
+    }
+    // If we have handoff state but no feed match yet, construct a synthetic match
+    if (handoff && !target) {
+      const home = (handoff.home as string) || '';
+      const away = (handoff.away as string) || '';
+      const directSources = (handoff.directSources as Array<{ url: string; label?: string; quality?: string }>) || [];
+      const best = directSources.find(s => s?.url && /\.m3u8(?:$|[?#])/i.test(s.url))
+        || directSources.find(s => s?.url)
+        || null;
+      if (best?.url || handoff.exactEmbedUrl) {
+        handoffDone.current = true;
+        setSelectedStream({
+          id: (handoff.id as string) || matchId || 'handoff',
+          match_id: (handoff.id as string) || matchId || '',
+          match_title: handoff.event as string || `${home} vs ${away}`,
+          home_team: home, away_team: away,
+          league: handoff.league as string || '',
+          stream_url: best?.url || handoff.exactEmbedUrl as string || '',
+          stream_type: best?.url && /\.m3u8/i.test(best.url) ? 'hls' : 'iframe',
+          quality: best?.quality || 'Auto',
+          language: 'English',
+        });
+        setSelectedChannel(null);
+        setIsPlaying(true);
+        window.history.replaceState({}, '', '/tv');
+        return;
+      }
+    }
+  }, [location.search, location.state, liveFeed, selectedStream, playTvMatch]);
 
   const activate = useCallback((index: number) => {
     const item = items[index];
