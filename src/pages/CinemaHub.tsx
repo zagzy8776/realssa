@@ -934,6 +934,8 @@ export default function CinemaHub() {
                 const sp = m.sport || 'General Sports';
                 if (!groups[sp]) groups[sp] = [];
                 groups[sp].push(m);
+              });
+
               // ── Google Tier-1: the featured match ──
               // The top LIVE match across all sports (preferring one with a
               // playable source) renders as the big MatchCard hero above the
