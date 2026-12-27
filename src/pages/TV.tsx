@@ -6,6 +6,7 @@ import { HlsPlayer } from '@/components/HlsPlayer';
 import MatchRow from '@/components/MatchRow';
 import type { FeedMatch, FeedConfidence, FeedDirectSource } from '@/lib/sportsMatchNormalize';
 import { useLocation } from 'react-router-dom';
+import { proxyStreamUrl as poolProxyStreamUrl } from '@/lib/proxyPool';
 
 type TvLiveMatch = {
   id: string;
@@ -177,6 +178,23 @@ export default function TV() {
     controlTimer.current = setTimeout(() => setShowControls(false), 5000);
   }, []);
 
+  const proxyStreamUrl = useCallback((originalUrl: string): string => {
+    if (!originalUrl) return originalUrl;
+    if (originalUrl.includes('/api/sports/proxy-stream')) return originalUrl;
+    if (!/^https?:\/\//i.test(originalUrl)) return originalUrl;
+    return apiUrl(`/api/sports/proxy-stream?url=${encodeURIComponent(originalUrl)}`);
+  }, []);
+
+  // Check if a URL is a provider embed page (not playable natively in <video>)
+  const isEmbedUrl = useCallback((url: string): boolean => {
+    return /\/embed\//i.test(url)
+      || /rockyvideo\.st\/fetch\//i.test(url)
+      || /superabbit77hd\.skin/i.test(url)
+      || /strikeout\.im/i.test(url)
+      || /crackstreams\.top/i.test(url)
+      || /buffstreams\.tv/i.test(url);
+  }, []);
+
   // ── playTvMatch — the TV "What's On Now" click handler ──
   // EXACT-MATCH GUARANTEE (F1): every row must do SOMETHING on click, even
   // with zero direct sources. Priority order:
@@ -193,16 +211,33 @@ export default function TV() {
     // and fall back to the embed only when no manifest exists.
     const sources = match.directSources || [];
     const m3u8 = sources.find(s => s?.url && /\.m3u8(?:$|[?#])/i.test(s.url));
-    const best = m3u8 || sources.find(s => s?.url) || sources[0];
+    const nonEmbed = sources.find(s => s?.url && !isEmbedUrl(s.url) && !/\.m3u8(?:$|[?#])/i.test(s.url));
+    const embed = sources.find(s => s?.url && isEmbedUrl(s.url));
+    // Priority: .m3u8 → non-embed media (mp4/ts) → embed as last resort
+    const best = m3u8 || nonEmbed || embed || sources[0];
     if (best?.url) {
+      const isHls = /\.m3u8/i.test(best.url);
+      const isEmbed = isEmbedUrl(best.url);
+      // Resolve through the proxy pool async — the player will pick it up
+      // when stream_url is set
+      const resolvedUrl = isHls ? proxyStreamUrl(best.url) : best.url;
       setSelectedStream({
         id: match.id, match_id: match.id, match_title: match.event,
         home_team: match.home || '', away_team: match.away || '', league: match.league,
-        stream_url: best.url,
-        stream_type: /\.m3u8/i.test(best.url) ? 'hls' : 'iframe',
+        stream_url: resolvedUrl,
+        stream_type: isHls ? 'hls' : (isEmbed ? 'iframe' : 'hls'),
         quality: best.quality || 'Auto', language: 'English',
       });
       setSelectedChannel(null); setIsPlaying(true); wakeControls();
+      // Kick off async pool resolution — if pool finds a better proxy it
+      // updates stream_url; otherwise the sync fallback already set it.
+      if (isHls) {
+        poolProxyStreamUrl(best.url).then(poolUrl => {
+          if (poolUrl && poolUrl !== resolvedUrl) {
+            setSelectedStream(prev => prev ? { ...prev, stream_url: poolUrl } : prev);
+          }
+        });
+      }
       return;
     }
     const norm = (s: string) => String(s || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -324,24 +359,36 @@ export default function TV() {
       const home = (handoff.home as string) || '';
       const away = (handoff.away as string) || '';
       const directSources = (handoff.directSources as Array<{ url: string; label?: string; quality?: string }>) || [];
-      const best = directSources.find(s => s?.url && /\.m3u8(?:$|[?#])/i.test(s.url))
-        || directSources.find(s => s?.url)
-        || null;
+      const m3u8 = directSources.find(s => s?.url && /\.m3u8(?:$|[?#])/i.test(s.url));
+      const nonEmbed = directSources.find(s => s?.url && !isEmbedUrl(s.url) && !/\.m3u8(?:$|[?#])/i.test(s.url));
+      const embed = directSources.find(s => s?.url && isEmbedUrl(s.url));
+      const best = m3u8 || nonEmbed || embed || null;
       if (best?.url || handoff.exactEmbedUrl) {
         handoffDone.current = true;
+        const isHls = best?.url ? /\.m3u8/i.test(best.url) : false;
+        const isEmbed = best?.url ? isEmbedUrl(best.url) : false;
+        const handoffResolvedUrl = isHls && best?.url ? proxyStreamUrl(best.url) : (best?.url || '');
         setSelectedStream({
           id: (handoff.id as string) || matchId || 'handoff',
           match_id: (handoff.id as string) || matchId || '',
           match_title: handoff.event as string || `${home} vs ${away}`,
           home_team: home, away_team: away,
           league: handoff.league as string || '',
-          stream_url: best?.url || handoff.exactEmbedUrl as string || '',
-          stream_type: best?.url && /\.m3u8/i.test(best.url) ? 'hls' : 'iframe',
+          stream_url: handoffResolvedUrl || (handoff.exactEmbedUrl as string || ''),
+          stream_type: isHls ? 'hls' : (isEmbed ? 'iframe' : 'hls'),
           quality: best?.quality || 'Auto',
           language: 'English',
         });
         setSelectedChannel(null);
         setIsPlaying(true);
+        // Kick off async pool resolution for a better proxy
+        if (isHls && best?.url) {
+          poolProxyStreamUrl(best.url).then(poolUrl => {
+            if (poolUrl && poolUrl !== handoffResolvedUrl) {
+              setSelectedStream(prev => prev ? { ...prev, stream_url: poolUrl } : prev);
+            }
+          });
+        }
         window.history.replaceState({}, '', '/tv');
         return;
       }

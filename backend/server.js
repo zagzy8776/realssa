@@ -7002,6 +7002,16 @@ app.use('/api/trending', trendingRoutes);
 const empireRoutes = require('./routes/empireApi');
 app.use('/api', empireRoutes);
 app.use('/api/growth', require('./routes/growth')(pool));
+
+// ── Self-healing Proxy Pool ──
+const proxyPoolRoutes = require('./routes/proxyPool');
+app.use('/api/proxy', proxyPoolRoutes);
+
+// ── Initialize the proxy pool background refresh ──
+try {
+  const proxyPoolService = require('./services/proxyPoolService');
+  proxyPoolService.init();
+} catch (_) {}
 // SEO bots: area expansion, autocomplete seeding, indexing and traffic walks.
 // Admin endpoints are token-protected; public autocomplete lives at /api/autocomplete.
 app.use('/api/seo-bots', require('./routes/seoBots')(pool));

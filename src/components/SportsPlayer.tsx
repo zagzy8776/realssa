@@ -1,6 +1,7 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import Hls from 'hls.js';
 import { apiUrl } from '@/lib/api-base';
+import { proxyStreamUrl as poolProxyStreamUrl } from '@/lib/proxyPool';
 import { X, Tv, Shield, RefreshCw, Signal, AlertTriangle, Clock, MapPin, Radio } from 'lucide-react';
 
 // ─────────────────────────────────────────────────────────────
@@ -275,10 +276,36 @@ function isHlsUrl(url: string) {
   return /\.m3u8(?:$|[?#])/i.test(url);
 }
 
+/**
+ * Returns true when `url` points to a third-party EMBED PAGE (an HTML document
+ * that renders a player, NOT a playable media stream). These are iframe-only
+ * and must never be loaded into the <video> element.
+ *
+ * Matches known embed provider patterns:
+ *   • rockyvideo.st/fetch/rocky.php?hd=...
+ *   • strmfree.st/embed/..., strmfree.pk/embed/...
+ *   • embed.st/embed/...
+ *   • site*.superabbit77hd.skin
+ *   • strikeout.im, crackstreams.top, buffstreams.tv
+ *   • streamed.st/embed/...
+ */
+function isEmbedUrl(url: string): boolean {
+  return /\/embed\//i.test(url)
+    || /rockyvideo\.st\/fetch\//i.test(url)
+    || /superabbit77hd\.skin/i.test(url)
+    || /strikeout\.im/i.test(url)
+    || /crackstreams\.top/i.test(url)
+    || /buffstreams\.tv/i.test(url);
+}
+
 async function probeManifest(url: string): Promise<ProbeResult> {
-  // Non-HLS sources (mp4/ts) are not preflighted — an #EXTM3U check would
+  // Non-HLS sources (mp4/ts/embed) are not preflighted — an #EXTM3U check would
   // misclassify them as dead. Keep their original position instead.
   if (!isHlsUrl(url)) return 'unknown';
+  // Never probe embed-looking URLs (they are HTML pages, not manifests).
+  // A provider embed URL (rockyvideo.st/fetch, strmfree.st/embed, etc.) starts
+  // with a known embed host — skip probing entirely, these are iframe-only.
+  if (isEmbedUrl(url)) return 'unknown';
 
   const cached = MANIFEST_CACHE.get(url);
   if (cached && Date.now() - cached.at < MANIFEST_TTL_MS) return cached.result;
@@ -366,6 +393,11 @@ export default function SportsPlayer({
   // same stream without crossOrigin so a CORS-only failure isn't treated as a
   // dead source.
   const [corsBypass, setCorsBypass] = useState(false);
+  // Resolved proxy URL for the active source — resolved asynchronously through
+  // the proxy pool (external proxies) with fallback to the backend's own proxy.
+  // Kept in state so the HLS effect always has the correct proxied URL without
+  // awaiting inside the hot path.
+  const [resolvedProxyUrl, setResolvedProxyUrl] = useState<string | null>(null);
   // Seconds spent on the current attempt — surfaced in the loader so the user
   // can see progress during the long first-segment buffer instead of staring
   // at a static spinner.
@@ -448,27 +480,43 @@ export default function SportsPlayer({
       // 10s CORS retry, and only THEN cascaded to a real .m3u8 — 25s of
       // "Connecting…" before anything played. Now:
       //   1. 'alive'  → real .m3u8 manifests that answered (play these first)
-      //   2. 'unknown' → non-HLS embed pages (fallback, not first)
-      //   3. 'dead'   → hosts that did not answer (last resort)
+      //   2. 'unknown' → non-HLS playable media (mp4, ts — keep in ladder)
+      //   3. embed URLs stripped from native if we have anything better
+      //   4. 'dead'   → hosts that did not answer (last resort)
       const alive = sources.filter((_, i) => results[i] === 'alive');
       const unknown = sources.filter((_, i) => results[i] === 'unknown');
       const dead = sources.filter((_, i) => results[i] === 'dead');
+      // Embed URLs (iframe-only HTML pages) are NOT playable in <video>.
+      // If we have ANY real playable source (alive .m3u8 or unknown media),
+      // strip embeds from the native ladder — the user can still reach them
+      // via the "Servers" tab. Only when nothing else exists do we keep them
+      // as a desperate last resort.
+      const embedUrls = unknown.filter(s => isEmbedUrl(s.url));
+      const playableUnknown = unknown.filter(s => !isEmbedUrl(s.url));
 
-      if (alive.length === 0 && unknown.length === 0) {
-        setAllSourcesDead(true);
+      if (alive.length === 0 && playableUnknown.length === 0) {
+        // Only embed URLs and dead sources remain — nothing playable natively.
+        // Don't set allSourcesDead yet; auto-failover to the exact-match iframe
+        // below will pick up the embed as fallback.
+        const ordered = [...embedUrls, ...dead];
+        const changed = ordered.map(s => s.url).join('|') !== sources.map(s => s.url).join('|');
+        if (changed) setSources(ordered);
         setPreflighting(false);
-        setStatus('error');
-        setSourcesNote('Every direct feed for this match is offline right now. Retry in a moment or use external servers.');
+        setSourcesNote('No native streams for this match — using event-specific player.');
         return;
       }
 
-      const ordered = [...alive, ...unknown, ...dead];
+      // Alive and/or playable sources exist: strip embeds from the native ladder
+      // (they would waste 15-30s each before failing). The user can still reach
+      // them via the Servers tab.
+      const ordered = [...alive, ...playableUnknown, ...dead];
       const changed = ordered.map(s => s.url).join('|') !== sources.map(s => s.url).join('|');
       if (changed) setSources(ordered);
       setPreflighting(false);
-      setSourcesNote(dead.length
-        ? `${dead.length} of ${sources.length} direct feeds are offline — moved them behind the working feed.`
-        : null);
+      const trulyDeadCount = dead.filter(s => !isEmbedUrl(s.url)).length;
+      setSourcesNote(trulyDeadCount
+        ? `${trulyDeadCount} of ${sources.length} direct feeds are offline — moved them behind the working feed.`
+        : (embedUrls.length ? `Embed sources moved to Servers tab.` : null));
     })();
 
     return () => { cancelled = true; };
@@ -573,7 +621,7 @@ export default function SportsPlayer({
   // ── Native HLS engine with watchdog + auto source-fallback ──
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || mode !== 'native' || preflighting || allSourcesDead || !activeSource?.url) return;
+    if (!video || mode !== 'native' || preflighting || allSourcesDead || !activeSource?.url || !resolvedProxyUrl) return;
 
     setStatus('loading');
     let hls: Hls | null = null;
@@ -659,8 +707,15 @@ export default function SportsPlayer({
 
     const isHlsUrl = /\.m3u8(?:$|[?#])/i.test(activeSource.url);
     if (!isHlsUrl) {
-      // Proxy non-HLS URLs as well
-      video.src = proxyStreamUrl(activeSource.url);
+      // Embed URLs (HTML pages from external providers) are NOT playable in a
+      // <video> element — skip immediately to the next source or the iframe.
+      if (isEmbedUrl(activeSource.url)) {
+        clearWatchdog();
+        failover();
+        return () => clearWatchdog();
+      }
+      // Proxy non-HLS URLs as well (direct .mp4, .ts files, etc.)
+      video.src = resolvedProxyUrl;
       const onCan = () => { setStatus('playing'); armWatchdog(); };
       const onErr = () => failover();
       video.addEventListener('loadeddata', onCan);
@@ -709,7 +764,7 @@ export default function SportsPlayer({
       });
       hlsRef.current = hls;
       // Proxy the stream URL through backend to bypass CORS
-      const proxiedUrl = proxyStreamUrl(activeSource.url);
+      const proxiedUrl = resolvedProxyUrl;
       hls.loadSource(proxiedUrl);
       hls.attachMedia(video);
 
@@ -769,7 +824,7 @@ export default function SportsPlayer({
       };
     } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
       // Native HLS (Safari) - also proxy the URL
-      video.src = proxyStreamUrl(activeSource.url);
+      video.src = resolvedProxyUrl;
       const onCan = () => { setStatus('playing'); armWatchdog(); };
       const onErr = () => failover();
       const onProg = () => armWatchdog();
@@ -790,7 +845,7 @@ export default function SportsPlayer({
       clearWatchdog();
       return () => clearWatchdog();
     }
-  }, [mode, activeSource?.url, sources.length, srcIdx, serverIdx, corsBypass, preflighting, allSourcesDead]);
+  }, [mode, activeSource?.url, sources.length, srcIdx, serverIdx, corsBypass, preflighting, allSourcesDead, resolvedProxyUrl]);
 
   // Iframe mode watchdog (blank embeds are common)
   useEffect(() => {
@@ -813,6 +868,17 @@ export default function SportsPlayer({
   // Reset the CORS bypass when we move to a different source, so each new
   // source gets a clean CORS-mode attempt first.
   useEffect(() => { setCorsBypass(false); }, [srcIdx, activeSource?.url]);
+
+  // Resolve the proxy URL through the pool whenever the active source changes.
+  // The pool picks the fastest working proxy; falls back to the backend proxy.
+  useEffect(() => {
+    if (!activeSource?.url || mode !== 'native') { setResolvedProxyUrl(null); return; }
+    let cancelled = false;
+    poolProxyStreamUrl(activeSource.url).then(url => {
+      if (!cancelled) setResolvedProxyUrl(url);
+    });
+    return () => { cancelled = true; };
+  }, [activeSource?.url, mode]);
 
   // Elapsed-seconds ticker for the loader; resets on every new attempt.
   useEffect(() => {

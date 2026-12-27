@@ -6,15 +6,43 @@ interface HlsPlayerProps {
   autoPlay?: boolean;
   controls?: boolean;
   className?: string;
+  /**
+   * Optional failover: when THIS src dies (fatal HLS error, 403, dead host),
+   * call it to get the NEXT candidate src. The player then loads that instead
+   * of showing a dead "Playback Error". Used by the TV page so one dead CDN
+   * never blanks the screen — the feed's other sources cascade in.
+   */
+  fallbackSrcs?: string[];
+  onFallbackUsed?: (usedSrc: string) => void;
 }
 
-export function HlsPlayer({ src, autoPlay = true, controls = true, className = "" }: HlsPlayerProps) {
+export function HlsPlayer({ src, autoPlay = true, controls = true, className = "", fallbackSrcs = [], onFallbackUsed }: HlsPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
+  // The src we are CURRENTLY trying — starts as the prop, advances through
+  // fallbackSrcs on each fatal error so a dead stream cascades to a live one.
+  const [activeSrc, setActiveSrc] = useState(src);
+  const fallbackIdx = useRef(0);
+  const hlsRef = useRef<Hls | null>(null);
 
+  // Reset the failover chain whenever the parent hands us a fresh src.
   useEffect(() => {
+    setActiveSrc(src);
+    fallbackIdx.current = 0;
     setStreamError(null);
   }, [src]);
+
+  // Advance to the next fallback candidate; returns false when exhausted.
+  const advanceFallback = (): boolean => {
+    if (fallbackIdx.current < fallbackSrcs.length) {
+      const next = fallbackSrcs[fallbackIdx.current++];
+      onFallbackUsed?.(next);
+      setActiveSrc(next);
+      setStreamError(null);
+      return true;
+    }
+    return false;
+  };
 
   if (streamError) {
     return (
@@ -29,18 +57,25 @@ export function HlsPlayer({ src, autoPlay = true, controls = true, className = "
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video || !activeSrc) return;
 
-    let hls: Hls;
+    let hls: Hls | null = null;
 
     if (Hls.isSupported()) {
       hls = new Hls({
         capLevelToPlayerSize: true,
         maxBufferSize: 30 * 1000 * 1000,
         maxBufferLength: 30,
+        // Fail fast on a dead host so the fallback chain kicks in quickly
+        // instead of hanging on "Connecting…" for a minute.
+        manifestLoadingTimeOut: 8000,
+        manifestLoadingMaxRetry: 1,
+        levelLoadingTimeOut: 12000,
+        fragLoadingTimeOut: 20000,
       });
+      hlsRef.current = hls;
 
-      hls.loadSource(src);
+      hls.loadSource(activeSrc);
       hls.attachMedia(video);
 
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
@@ -49,24 +84,29 @@ export function HlsPlayer({ src, autoPlay = true, controls = true, className = "
         }
       });
 
-      // Catch async runtime errors in HLS and trigger state update
-      hls.on(Hls.Events.ERROR, (event, data) => {
-        if (data.fatal) {
-          console.error("Fatal HLS error encountered:", data.type);
-          hls.destroy();
+      // Catch async runtime errors in HLS. On a fatal error, try the NEXT
+      // fallback source before giving up — a dead CDN must not blank the TV.
+      hls.on(Hls.Events.ERROR, (_event, data) => {
+        if (!data.fatal) return;
+        console.error("Fatal HLS error encountered:", data.type);
+        hls?.destroy();
+        hlsRef.current = null;
+        if (!advanceFallback()) {
           setStreamError(`Fatal HLS stream error: ${data.type}`);
         }
       });
     } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
       // Native HLS support (Safari)
-      video.src = src;
+      video.src = activeSrc;
       video.addEventListener("loadedmetadata", () => {
         if (autoPlay) {
           video.play().catch(e => console.error("Auto-play prevented", e));
         }
       });
       video.onerror = () => {
-        setStreamError("Native HLS stream loading failed");
+        if (!advanceFallback()) {
+          setStreamError("Native HLS stream loading failed");
+        }
       };
     }
 
@@ -74,8 +114,9 @@ export function HlsPlayer({ src, autoPlay = true, controls = true, className = "
       if (hls) {
         hls.destroy();
       }
+      if (hlsRef.current === hls) hlsRef.current = null;
     };
-  }, [src, autoPlay]);
+  }, [activeSrc, autoPlay, fallbackSrcs]);
 
   return (
     <video
