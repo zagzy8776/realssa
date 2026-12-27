@@ -1131,16 +1131,26 @@ async function fetchRockyVideoMatches() {
       const wellPast = !isNaN(endTs) && Date.now() - endTs > LIVE_WINDOW_AFTER_MS;
       const status = isLive ? 'live' : (wellPast ? 'finished' : 'scheduled');
       // Map RockyVideo sport slugs to display names.
+      // NOTE: RockyVideo uses TWO distinct football slugs — `football` (soccer /
+      // association football) and `american-football` (NFL). The old map sent
+      // BOTH to "NFL American Football", so a Premier League match (Coventry vs
+      // Chelsea) wore an NFL label the user did not recognise. `football` is
+      // soccer; only `american-football` is the NFL. For any slug we do not
+      // know, inferSportFromTitle reads the TITLE to pick the right discipline
+      // instead of guessing.
       const sportMap = {
         basketball: 'NBA Basketball',
-        football: 'NFL American Football',
+        football: 'Football',
+        'american-football': 'NFL American Football',
         hockey: 'Ice Hockey',
         baseball: 'MLB Baseball',
         fight: 'Combat Sports',
         motorsports: 'Motorsport',
         wrestling: 'Wrestling',
       };
-      const sport = sportMap[ev.sport_slug] || (ev.sport ? ev.sport.charAt(0).toUpperCase() + ev.sport.slice(1) : 'Sports');
+      const sport = sportMap[ev.sport_slug]
+        || inferSportFromTitle(title, ev.sport || ev.category || '')
+        || (ev.sport ? ev.sport.charAt(0).toUpperCase() + ev.sport.slice(1) : 'Sports');
       return {
         id: `rocky:${ev.id}`,
         event: title,
