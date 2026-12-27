@@ -3200,6 +3200,8 @@ app.get('/api/streams/live', async (req, res) => {
     console.error('Error fetching live streams:', err.message);
     return res.json([]);
   }
+});
+
 // ── TV Live Sports Feed (internet-crawled, tamper-proof, automatic) ──
 // Crawls 8 internet sources, matches events to IPTV channels, signs URLs
 app.get('/api/tv/live-sports-feed', async (req, res) => {
@@ -3226,7 +3228,6 @@ app.get('/api/cron/tv-feed-refresh', async (req, res) => {
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
-});
 });
 
 // ── YouTube Live News Channels — detects which channels are ACTUALLY streaming ──
