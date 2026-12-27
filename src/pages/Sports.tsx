@@ -9,6 +9,7 @@ import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import SEO from '@/components/SEO';
 import MatchRow from '@/components/MatchRow';
+import MatchCard from '@/components/MatchCard';
 import { useNavigate } from 'react-router-dom';
 
 type MatchFilter = 'all' | 'live' | 'upcoming' | 'results';
@@ -71,6 +72,25 @@ export default function Sports() {
     }).sort((a, b) => Number(b.isLive) - Number(a.isLive));
   }, [matches, filter, search]);
 
+  // ── Google Tier-1: the FEATURED match ──
+  // The top live match (preferably with a playable source) is rendered as the
+  // big MatchCard hero — exactly how Google surfaces the first result. The
+  // rest of the lineup stays as compact MatchRow stacked rows below it, so the
+  // hero is additive: nothing is removed, the design is never destructed.
+  const featuredMatch = useMemo(() => {
+    const live = visibleMatches.filter(m => m.isLive);
+    if (!live.length) return null;
+    // Prefer a live match that actually has a playable source.
+    const playable = live.find(m => m.directSources.length > 0 || m.exactEmbedUrl);
+    return playable || live[0];
+  }, [visibleMatches]);
+
+  // The lineup minus the featured match (so it is not rendered twice).
+  const lineupMatches = useMemo(() => {
+    if (!featuredMatch) return visibleMatches;
+    return visibleMatches.filter(m => m.id !== featuredMatch.id);
+  }, [visibleMatches, featuredMatch]);
+
   // ── Google/FlashScore-style league grouping ──
   // Consecutive runs of the same league are grouped under a sticky header so a
   // big match day stays scannable. Only groups with 2+ matches get a header —
@@ -78,14 +98,14 @@ export default function Sports() {
   // first row of each group (the header already names the league).
   const groupedMatches = useMemo(() => {
     const groups: { league: string; matches: FeedMatch[] }[] = [];
-    for (const match of visibleMatches) {
+    for (const match of lineupMatches) {
       const key = (match.league || match.sport || 'Football').trim();
       const last = groups[groups.length - 1];
       if (last && last.league === key) last.matches.push(match);
       else groups.push({ league: key, matches: [match] });
     }
     return groups;
-  }, [visibleMatches]);
+  }, [lineupMatches]);
 
   const openMatch = (match: FeedMatch) => {
     navigate(`/sports/match/${encodeURIComponent(match.id)}`, {
@@ -152,11 +172,18 @@ export default function Sports() {
         {loading ? <div className="space-y-3">{[1,2,3,4,5].map(i => <div key={i} className="h-28 animate-pulse rounded-2xl border border-white/5 bg-white/[0.04]" />)}</div> :
           error && matches.length === 0 ? <div className="rounded-2xl border border-red-400/20 bg-red-400/[0.06] p-6 text-sm text-red-200">{error}<button type="button" onClick={() => loadMatches(true)} className="ml-3 font-bold underline">Try again</button></div> :
           visibleMatches.length ? (
-            // ── Google-style stacked row lineup ──
-            // One compact row per match, grouped under league headers when 2+
-            // matches share a competition. The row consumes the same FeedMatch
-            // and fires the same openMatch/openWatch handlers as the old cards.
+            // ── Google-style stacked lineup ──
+            // Tier 1: the featured match renders as the big MatchCard hero.
+            // Tier 2: the rest render as compact MatchRow stacked rows,
+            // grouped under league headers when 2+ matches share a competition.
             <div className="space-y-6">
+              {featuredMatch && (
+                <MatchCard
+                  match={featuredMatch}
+                  onOpen={openMatch}
+                  onWatch={openWatch}
+                />
+              )}
               {groupedMatches.map((group, gi) => (
                 <div key={`${group.league}-${gi}`} className="space-y-3">
                   {group.matches.length > 1 && (

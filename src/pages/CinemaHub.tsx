@@ -11,6 +11,7 @@ import Footer from "@/components/Footer";
 import { apiUrl, API_BASE_URL } from "@/lib/api-base";
 import { normalizeFeedMatches, type FeedMatch } from "@/lib/sportsMatchNormalize";
 import MatchRow from "@/components/MatchRow";
+import MatchCard from "@/components/MatchCard";
 import Header from "@/components/Header";
 import ReadProgressBar from "@/components/ReadProgressBar";
 import SEO from "@/components/SEO";
@@ -933,10 +934,23 @@ export default function CinemaHub() {
                 const sp = m.sport || 'General Sports';
                 if (!groups[sp]) groups[sp] = [];
                 groups[sp].push(m);
-              });
+              // ── Google Tier-1: the featured match ──
+              // The top LIVE match across all sports (preferring one with a
+              // playable source) renders as the big MatchCard hero above the
+              // lineup. The rest stay as compact MatchRow stacked rows, so the
+              // hero is additive and nothing is destructed.
+              const liveAcross = sorted.filter(m => m.isLive);
+              const featured = liveAcross.find(m => m.directSources?.length || m.exactEmbedUrl) || liveAcross[0] || null;
 
               return (
                 <div className="space-y-8">
+                  {featured && (
+                    <MatchCard
+                      match={featured}
+                      onWatch={openSportsPlayer}
+                      onHighlights={openSportsHighlights}
+                    />
+                  )}
                   {Object.entries(groups).map(([sportName, items]) => (
                     <div key={sportName} className="space-y-3">
                       <h4 className="text-xs font-black text-zinc-400 uppercase tracking-wider flex items-center gap-1.5 border-b border-zinc-900 pb-2">

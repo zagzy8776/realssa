@@ -6901,9 +6901,14 @@ app.use('/api/growth', require('./routes/growth')(pool));
 app.use('/api/seo-bots', require('./routes/seoBots')(pool));
 
 // GET /api/sports/standings/:league
+// Enriches each standing row with a `form` array (last 5 W/D/L, oldest first)
+// derived from the `live_matches` table — football-data.org's standings
+// endpoint does not return form, so we compute it from our own finished
+// matches. Best-effort: a missing match table or a team with no finished
+// games simply leaves `form` empty and the UI shows "—".
 app.get('/api/sports/standings/:league', async (req, res) => {
   try {
-    if (!process.env.DATABASE_URL) return res.json([]);
+    if (!process.env.DATABASE_URL) return res.json({ standings: [], scraped_at: null });
     const result = await pool.query(
       `SELECT standings, scraped_at FROM league_tables
        WHERE league_slug = $1
@@ -6911,7 +6916,45 @@ app.get('/api/sports/standings/:league', async (req, res) => {
       [req.params.league]
     );
     if (result.rows.length === 0) return res.json({ standings: [], scraped_at: null });
-    res.json(result.rows[0]);
+
+    const standings = Array.isArray(result.rows[0].standings) ? result.rows[0].standings : [];
+
+    // ── Derive last-5 form per team from finished matches ──
+    let formByTeam = {};
+    try {
+      const matchesResult = await pool.query(
+        `SELECT home_team, away_team, home_score, away_score, kickoff_at
+         FROM live_matches
+         WHERE status = 'finished'
+           AND (home_team = ANY($1) OR away_team = ANY($1))
+         ORDER BY kickoff_at DESC
+         LIMIT 200`,
+        [standings.map(r => r.team).filter(Boolean)]
+      );
+      // Walk newest→oldest, collecting up to 5 results per team.
+      for (const m of matchesResult.rows) {
+        const hs = Number(m.home_score), as = Number(m.away_score);
+        if (!Number.isFinite(hs) || !Number.isFinite(as)) continue;
+        const pushResult = (team, result) => {
+          if (!formByTeam[team]) formByTeam[team] = [];
+          if (formByTeam[team].length < 5) formByTeam[team].push(result);
+        };
+        if (m.home_team) pushResult(m.home_team, hs > as ? 'W' : hs < as ? 'L' : 'D');
+        if (m.away_team) pushResult(m.away_team, as > hs ? 'W' : as < hs ? 'L' : 'D');
+      }
+    } catch (formErr) {
+      // Form is best-effort — a dead query must not blank the table.
+      console.warn('[Standings] Form derivation failed:', formErr.message);
+    }
+
+    // Reverse each team's array so the OLDEST result renders first (Google
+    // shows left→right oldest→newest), then attach to the row.
+    const enriched = standings.map(row => ({
+      ...row,
+      form: formByTeam[row.team] ? [...formByTeam[row.team]].reverse() : [],
+    }));
+
+    res.json({ standings: enriched, scraped_at: result.rows[0].scraped_at });
   } catch (err) {
     console.error('Standings error:', err.message);
     res.json({ standings: [], scraped_at: null });

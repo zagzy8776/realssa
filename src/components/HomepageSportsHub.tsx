@@ -109,8 +109,10 @@ function WeatherCard({ weather, loading }: { weather: ReturnType<typeof useWeath
 
 // ── League Table Card ──
 interface StandingRow {
-  position: number; team: string; played: number; won: number;
+  position: number; team: string; teamCrest?: string | null; played: number; won: number;
   drawn: number; lost: number; gf: number; ga: number; gd: number; points: number;
+  /** Last-5 form derived from finished matches: 'W' | 'D' | 'L' per game, oldest first. */
+  form?: ('W' | 'D' | 'L')[];
 }
 
 const LEAGUES = [
@@ -179,7 +181,8 @@ function LeagueTableCard() {
                   <th className="px-2 py-2 text-center font-semibold">D</th>
                   <th className="px-2 py-2 text-center font-semibold">L</th>
                   <th className="px-2 py-2 text-center font-semibold">GD</th>
-                  <th className="px-4 py-2 text-center font-bold text-slate-300">Pts</th>
+                  <th className="px-2 py-2 text-center font-bold text-slate-300">Pts</th>
+                  <th className="px-3 py-2 text-center font-semibold">Last 5</th>
                 </tr>
               </thead>
               <tbody>
@@ -188,13 +191,39 @@ function LeagueTableCard() {
                     <td className="px-4 py-2">
                       <span className={`inline-flex h-5 min-w-5 items-center justify-center rounded px-1 text-[10px] font-extrabold ${row.position <= 4 ? 'bg-emerald-500/20 text-emerald-400' : row.position <= 6 ? 'bg-blue-500/20 text-blue-400' : 'text-slate-500'}`}>{row.position}</span>
                     </td>
-                    <td className="max-w-[180px] truncate px-2 py-2 font-semibold text-white">{row.team}</td>
+                    <td className="px-2 py-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        {row.teamCrest ? (
+                          <img src={row.teamCrest} alt="" loading="lazy" className="h-5 w-5 shrink-0 object-contain" onError={e => { e.currentTarget.style.display = 'none'; }} />
+                        ) : (
+                          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-[9px] font-black text-slate-400">{(row.team || '?').charAt(0).toUpperCase()}</span>
+                        )}
+                        <span className="truncate font-semibold text-white">{row.team}</span>
+                      </div>
+                    </td>
                     <td className="px-2 py-2 text-center tabular-nums text-slate-400">{row.played}</td>
                     <td className="px-2 py-2 text-center tabular-nums text-emerald-400">{row.won}</td>
                     <td className="px-2 py-2 text-center tabular-nums text-slate-400">{row.drawn}</td>
                     <td className="px-2 py-2 text-center tabular-nums text-red-400">{row.lost}</td>
                     <td className="px-2 py-2 text-center tabular-nums text-slate-400">{row.gd > 0 ? `+${row.gd}` : row.gd}</td>
-                    <td className="px-4 py-2 text-center font-extrabold tabular-nums text-white">{row.points}</td>
+                    <td className="px-2 py-2 text-center font-extrabold tabular-nums text-white">{row.points}</td>
+                    <td className="px-3 py-2">
+                      {row.form && row.form.length > 0 ? (
+                        <div className="flex items-center justify-center gap-1">
+                          {row.form.map((result, i) => (
+                            <span
+                              key={i}
+                              title={result === 'W' ? 'Win' : result === 'D' ? 'Draw' : 'Loss'}
+                              className={`inline-flex h-4 w-4 items-center justify-center rounded-full text-[8px] font-black text-white ${result === 'W' ? 'bg-emerald-500' : result === 'D' ? 'bg-slate-500' : 'bg-red-500'}`}
+                            >
+                              {result}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="text-[10px] text-slate-600">—</span>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
