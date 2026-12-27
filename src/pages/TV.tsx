@@ -4,6 +4,23 @@ import { apiUrl } from '@/lib/api-base';
 import { fetchWithRetry } from '@/lib/fetchWithRetry';
 import { HlsPlayer } from '@/components/HlsPlayer';
 
+type TvLiveMatch = {
+  id: string;
+  event: string;
+  sport: string;
+  league: string;
+  home: string | null;
+  away: string | null;
+  homeCrest: string | null;
+  awayCrest: string | null;
+  score: string | null;
+  isLive: boolean;
+  status: string;
+  source: string;
+  directSources: Array<{ url: string; label?: string; quality?: string; sourceTier?: string }>;
+  liveConfidence?: { level: string; exact?: boolean; label?: string } | null;
+};
+
 type TvStream = {
   id: string | number;
   match_id?: string;
@@ -62,6 +79,7 @@ const CHANNELS: TvChannel[] = [
 ];
 
 const CACHE_KEY = 'realssa_tv_streams_v1';
+const LIVE_FEED_CACHE_KEY = 'realssa_tv_live_feed_v1';
 const TV_GRAPHICS = [
   'RealSSA News — Breaking stories from Nigeria, Africa and the world',
   'RealSSA Sports — Live fixtures, scores and match updates',
@@ -82,12 +100,26 @@ function writeCachedStreams(streams: TvStream[]) {
   try { localStorage.setItem(CACHE_KEY, JSON.stringify(streams)); } catch { /* storage optional */ }
 }
 
+function readCachedLiveFeed(): TvLiveMatch[] {
+  try {
+    const value = JSON.parse(localStorage.getItem(LIVE_FEED_CACHE_KEY) || '[]');
+    return Array.isArray(value) ? value : [];
+  } catch { return []; }
+}
+
+function writeCachedLiveFeed(matches: TvLiveMatch[]) {
+  if (!matches.length) return;
+  try { localStorage.setItem(LIVE_FEED_CACHE_KEY, JSON.stringify(matches)); } catch { /* optional */ }
+}
+
 function titleForStream(stream: TvStream) {
   return stream.match_title || [stream.home_team, stream.away_team].filter(Boolean).join(' vs ') || 'Live Sports';
 }
 
 export default function TV() {
   const [streams, setStreams] = useState<TvStream[]>(readCachedStreams);
+  const [liveFeed, setLiveFeed] = useState<TvLiveMatch[]>(readCachedLiveFeed);
+  const [feedStale, setFeedStale] = useState(false);
   const [selectedChannel, setSelectedChannel] = useState<TvChannel | null>(CHANNELS[0]);
   const [selectedStream, setSelectedStream] = useState<TvStream | null>(null);
   const [loading, setLoading] = useState(true);
@@ -136,6 +168,40 @@ export default function TV() {
       if (controlTimer.current) clearTimeout(controlTimer.current);
     };
   }, [loadStreams]);
+
+  // ── Auto-feed: load the internet-crawled live sports every 60s ──
+  // F4/F5 guarantee: a failed or empty response must NOT wipe a good list we
+  // already hold (the old code silently skipped, so a stale cache stayed
+  // forever with no reconnect signal). We track staleness explicitly so the
+  // UI can show a "reconnecting" hint instead of pretending everything is
+  // fresh when every crawler is down.
+  const loadLiveFeed = useCallback(async () => {
+    try {
+      const response = await fetchWithRetry(apiUrl('/api/tv/live-sports-feed?limit=30'), 1);
+      if (!response?.ok) { setFeedStale(true); return; }
+      const payload = await response.json();
+      const matches: TvLiveMatch[] = Array.isArray(payload?.matches) ? payload.matches : [];
+      const healthy = payload?.healthy !== false;
+      if (matches.length) {
+        setLiveFeed(matches);
+        writeCachedLiveFeed(matches);
+        setFeedStale(!healthy);
+      } else if (!healthy) {
+        // Zero matches AND unhealthy: keep whatever we have, flag it stale.
+        setFeedStale(true);
+      }
+    } catch {
+      // Network error — the previous list stays on screen, marked stale so
+      // the UI can tell the user it is reconnecting rather than lying.
+      setFeedStale(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadLiveFeed();
+    const timer = window.setInterval(loadLiveFeed, 60_000);
+    return () => window.clearInterval(timer);
+  }, [loadLiveFeed]);
 
   const activate = useCallback((index: number) => {
     const item = items[index];
@@ -255,6 +321,144 @@ export default function TV() {
           </div>
           <span className="shrink-0 text-xs font-bold text-white/50">{clock.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
         </section>
+
+        {/* ── What's On Now — Internet-crawled live sports feed ── */}
+        {liveFeed.length > 0 && (
+          <section aria-label="Live sports from the internet">
+            <div className="mb-4 flex items-end justify-between">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-[0.25em] text-red-300">
+                  {feedStale ? 'Reconnecting…' : 'Crawled from the internet'}
+                </p>
+                <h2 className="mt-1 text-3xl font-black">What's On Now</h2>
+              </div>
+              <span className="inline-flex items-center gap-2 rounded-full border border-red-400/30 bg-red-500/10 px-3 py-1 text-xs font-bold text-red-300">
+                <Radio className="h-4 w-4" /> {liveFeed.length} live
+              </span>
+            </div>
+            <div className="flex snap-x snap-mandatory gap-4 overflow-x-auto pb-4 scrollbar-hide" style={{ scrollbarWidth: 'none' }}>
+              {liveFeed.map(match => (
+                <button
+                  key={match.id}
+                  onClick={() => {
+                    // EXACT-MATCH GUARANTEE (F1): every card must do SOMETHING
+                    // on click, even with zero direct sources. Priority order:
+                    //   1. the match's own best direct source (exact feed)
+                    //   2. any embedded provider player (fixture-locked)
+                    //   3. the first live stream in the regular feed whose
+                    //      teams overlap this match (nearest working feed)
+                    //   4. last resort — select the match anyway so the player
+                    //      opens with the match title and the SportsPlayer's
+                    //      own ladder/probe takes over (never a dead button).
+                    const best = match.directSources?.find(s => s?.url) || match.directSources?.[0];
+                    if (best?.url) {
+                      setSelectedStream({
+                        id: match.id,
+                        match_id: match.id,
+                        match_title: match.event,
+                        home_team: match.home || '',
+                        away_team: match.away || '',
+                        league: match.league,
+                        stream_url: best.url,
+                        stream_type: /\.m3u8/i.test(best.url) ? 'hls' : 'iframe',
+                        quality: best.quality || 'Auto',
+                        language: 'English',
+                      });
+                      setSelectedChannel(null);
+                      setIsPlaying(true);
+                      wakeControls();
+                      return;
+                    }
+                    // Fallback 3: nearest live stream with overlapping teams.
+                    const norm = (s: string) => String(s || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+                    const mh = norm(match.home), ma = norm(match.away);
+                    const overlapping = streams.find(s => {
+                      const sh = norm(s.home_team), sa = norm(s.away_team);
+                      const overlap = (x: string, y: string) => !!x && !!y && (x === y || x.includes(y) || y.includes(x));
+                      return (overlap(sh, mh) || overlap(sh, ma)) && (overlap(sa, mh) || overlap(sa, ma));
+                    });
+                    if (overlapping?.stream_url) {
+                      setSelectedStream(overlapping);
+                      setSelectedChannel(null);
+                      setIsPlaying(true);
+                      wakeControls();
+                      return;
+                    }
+                    // Fallback 4: open the player on this match regardless —
+                    // the title proves the click registered and the player
+                    // surfaces "feed connecting" instead of doing nothing.
+                    setSelectedStream({
+                      id: match.id,
+                      match_id: match.id,
+                      match_title: match.event,
+                      home_team: match.home || '',
+                      away_team: match.away || '',
+                      league: match.league,
+                      stream_url: '',
+                      stream_type: 'hls',
+                      quality: 'Pending',
+                      language: 'English',
+                    });
+                    setSelectedChannel(null);
+                    setIsPlaying(true);
+                    wakeControls();
+                  }}
+                  className="group relative w-[min(80vw,280px)] shrink-0 snap-start overflow-hidden rounded-2xl border-2 border-white/10 bg-zinc-900 text-left transition duration-200 hover:scale-[1.03] hover:border-amber-400 hover:shadow-xl hover:shadow-amber-400/10"
+                >
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-red-500/10 via-transparent to-amber-500/10 opacity-0 transition-opacity group-hover:opacity-100" />
+                  <div className="relative p-4">
+                    {/* Sport + Live badge */}
+                    <div className="mb-3 flex items-center justify-between">
+                      <span className="truncate text-[10px] font-bold uppercase tracking-wider text-white/50">{match.sport || 'Sports'}</span>
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-red-500/15 px-2 py-0.5 text-[9px] font-extrabold uppercase text-red-400">
+                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-500" /> Live
+                      </span>
+                    </div>
+                    {/* Teams + Score */}
+                    {match.home && match.away ? (
+                      <div className="flex items-center gap-2">
+                        <div className="flex min-w-0 flex-1 flex-col items-center gap-1 text-center">
+                          {match.homeCrest && <img src={match.homeCrest} alt="" className="h-8 w-8 object-contain" />}
+                          <span className="line-clamp-2 text-xs font-bold text-white">{match.home}</span>
+                        </div>
+                        <div className="min-w-[50px] text-center">
+                          <span className="block font-mono text-xl font-black text-white">{match.score || '—'}</span>
+                          <span className="text-[8px] font-semibold uppercase text-white/40">Score</span>
+                        </div>
+                        <div className="flex min-w-0 flex-1 flex-col items-center gap-1 text-center">
+                          {match.awayCrest && <img src={match.awayCrest} alt="" className="h-8 w-8 object-contain" />}
+                          <span className="line-clamp-2 text-xs font-bold text-white">{match.away}</span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-center gap-2 py-2 text-center">
+                        <Play className="h-8 w-8 text-red-400" />
+                        <span className="line-clamp-2 text-sm font-extrabold text-white">{match.event || match.league || 'Live Event'}</span>
+                      </div>
+                    )}
+                    {/* Footer */}
+                    <div className="mt-3 flex items-center justify-between border-t border-white/[0.07] pt-3">
+                      <span className="text-[10px] text-white/40">{match.league || match.sport || 'Live'}</span>
+                      {match.directSources?.length > 0 ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-amber-400">
+                          <Play className="h-3 w-3" /> Watch
+                        </span>
+                      ) : (
+                        <span className="text-[11px] font-semibold text-white/40">Follow</span>
+                      )}
+                    </div>
+                    {/* Source tier badge */}
+                    {match.liveConfidence?.exact && (
+                      <span className="absolute right-2 top-2 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[8px] font-black uppercase text-emerald-400">
+                        ✓ Exact
+                      </span>
+                    )}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
 
         <section>
           <div className="mb-4 flex items-end justify-between">

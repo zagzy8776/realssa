@@ -1318,6 +1318,50 @@ async function fetchStrmFreeMatches() {
   }
 }
 
+// Persist the autonomous feed's verified event streams for the TV page and
+// existing /api/streams/live consumers. Old rows are marked offline first so
+// stale broadcaster/channel URLs cannot outlive a refresh.
+async function saveLiveStreams(streams = [], pool = null) {
+  const db = pool || (() => {
+    try { return require('../pg'); } catch (_) { return null; }
+  })();
+  if (!db || !Array.isArray(streams)) return 0;
+  try {
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS live_streams (
+        id SERIAL PRIMARY KEY,
+        match_id TEXT, match_title TEXT, home_team TEXT, away_team TEXT,
+        stream_url TEXT NOT NULL, stream_type TEXT, quality TEXT, language TEXT,
+        is_live BOOLEAN DEFAULT true, is_verified BOOLEAN DEFAULT false,
+        url_hash TEXT UNIQUE, source TEXT, source_tier TEXT, access_token TEXT,
+        created_at TIMESTAMPTZ DEFAULT NOW(), updated_at TIMESTAMPTZ DEFAULT NOW()
+      )
+    `);
+    await db.query(`UPDATE live_streams SET is_live = false WHERE is_live = true`);
+    let saved = 0;
+    for (const s of streams) {
+      const sha = require('crypto').createHash('sha256').update(s.stream_url || s.id || '').digest('hex');
+      await db.query(`
+        INSERT INTO live_streams (match_id, match_title, home_team, away_team, stream_url,
+          stream_type, quality, language, is_live, is_verified, url_hash, source, source_tier, access_token, updated_at)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,true,true,$9,$10,$11,$12,NOW())
+        ON CONFLICT (url_hash) DO UPDATE SET
+          match_title = EXCLUDED.match_title, home_team = EXCLUDED.home_team, away_team = EXCLUDED.away_team,
+          stream_url = EXCLUDED.stream_url, quality = EXCLUDED.quality, language = EXCLUDED.language,
+          is_live = true, is_verified = true, source = EXCLUDED.source, source_tier = EXCLUDED.source_tier,
+          access_token = EXCLUDED.access_token, updated_at = NOW()
+      `, [s.match_id || s.id, s.match_title || s.title, s.home_team, s.away_team, s.stream_url,
+        s.stream_type || 'hls', s.quality || 'Auto', s.language || 'English', sha,
+        s.source || 'event', s.sourceTier || s.source_tier || 'event', s.access_token || null]);
+      saved++;
+    }
+    return saved;
+  } catch (e) {
+    console.warn('[sportsStreams] saveLiveStreams failed:', e.message);
+    return 0;
+  }
+}
+
 // ── Event-level live stream resolver ─────────────────────────────────────────
 // Aggregators map a fixture to provider event IDs, then ask each provider for
 // THAT event's mirrors. IPTV channels remain a fallback, never the primary
@@ -2389,7 +2433,7 @@ async function enrichMatchFeed(feed, pool) {
 module.exports = { getMatches, getMatchSources, markChannelDead, getInstantFeedSources, enrichMatchFeed, _test: {
   normalizeTeam, tokenSet, teamScore, teamTokens, parseM3u: parseIptvPlaylist, dedupeChannels: null,
   fetchStreamedMatches, fetchEspnMatches, fetchDbMatches, mergeMatches, buildFeed,
-  fetchRockyVideoMatches, fetchStrmFreeMatches, resolveRockyVideoStream, resolveStrmFreeStream, resolveEventStreams, mergeEventEmbeds,
+  fetchRockyVideoMatches, fetchStrmFreeMatches, resolveRockyVideoStream, resolveStrmFreeStream, resolveEventStreams, mergeEventEmbeds, saveLiveStreams,
   getIptvChannels, getGenericSportsChannels, findIptvSources, sourcesCacheKey,
   buildSourceLadder, pickBroadcasterSources, genericChannelSources, resolveFeedContext,
   extract: { IPTV_CHANNEL_FILTER, IPTV_MAX_PER_PLAYLIST, IPTV_LIBRARY_MAX, BROADCASTER_HINTS, IPTV_PLAYLIST_COUNT: IPTV_PLAYLISTS.length, IPTV_PLAYLISTS, ESPN_LEAGUES, LEAGUE_BY_CLUB },

@@ -256,11 +256,20 @@ export default function CinemaHub() {
     const hh = norm(handoff?.home), aa = norm(handoff?.away);
     if (!matchId && (!hh || !aa)) return;
     const overlap = (x: string, y: string) => !!x && !!y && (x === y || x.includes(y) || y.includes(x));
-    const target = list.find((m: any) => {
-      if (matchId) return String(m.id) === matchId && m.isLive && (m.directSources.length || m.exactEmbedUrl);
-      const h = norm(m.home), a = norm(m.away);
-      return (overlap(h, hh) || overlap(h, aa)) && (overlap(a, aa) || overlap(a, hh));
-    });
+    // F2 fix: match by id FIRST (exact), then require liveness ONLY as a
+    // tie-breaker among same-id candidates. The old code demanded
+    // `m.isLive && sources` in the same predicate, so an upcoming match the
+    // user clicked on the homepage (not live yet, no sources yet) found no
+    // target and the player never opened — a dead click. Now: id match wins,
+    // and a live+playable match only beats a non-live one when BOTH exist.
+    const byId = matchId ? list.filter((m: any) => String(m.id) === matchId) : [];
+    const target =
+      byId.find((m: any) => m.isLive && (m.directSources?.length || m.exactEmbedUrl))
+      || byId[0]
+      || list.find((m: any) => {
+        const h = norm(m.home), a = norm(m.away);
+        return (overlap(h, hh) || overlap(h, aa)) && (overlap(a, aa) || overlap(a, hh));
+      });
     if (!target) return;
     handoffDone.current = true;
     setActiveSportsPlayer({

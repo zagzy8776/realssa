@@ -234,6 +234,15 @@ if (process.env.DATABASE_URL) {
         console.log('🤖 Booting background cron bots on persistent host...');
         initRssBot(pool);
         initSportsBot(pool, notificationService);
+        // Autonomous event crawler: keeps the TV page and sports feed supplied
+        // with verified, currently-airing HLS streams.
+        try { require('./services/liveFeedService').startLiveFeedScheduler(); } catch (liveErr) {
+          console.warn('liveFeed scheduler start failed:', liveErr.message);
+        }
+        // TV Feed Matcher: crawls the whole internet every 60s for live sports
+        try { require('./services/tvFeedMatcher').startTvFeedScheduler(60 * 1000); } catch (tvErr) {
+          console.warn('tvFeedMatcher scheduler start failed:', tvErr.message);
+        }
         initIntelligenceAgent(pool);
         initTrendingSynthesizer(pool);
         initHotTakesEngine(pool);
@@ -3030,13 +3039,17 @@ app.get('/api/cron/sports', async (req, res) => {
   setImmediate(async () => {
     try {
       const { pollMatches, fetchAndCacheStandings } = require('./services/sportsBot');
+      const { refreshLiveFeed } = require('./services/liveFeedService');
       if (standings === 'true') {
         console.log('[sportsCron] Starting standings update...');
         await fetchAndCacheStandings(pool);
         console.log('[sportsCron] Standings update completed successfully');
       } else {
-        console.log('[sportsCron] Starting match polling...');
-        await pollMatches(pool, notificationService);
+        console.log('[sportsCron] Starting match polling + live feed crawl...');
+        await Promise.allSettled([
+          pollMatches(pool, notificationService),
+          refreshLiveFeed(),
+        ]);
         console.log('[sportsCron] Match polling completed successfully');
       }
     } catch (err) {
@@ -3115,6 +3128,12 @@ app.get('/api/cron/buffer', async (req, res) => {
 // Live Video Streams Endpoint (Prevents 500 errors in HeroSection/VideoNews/Sports)
 app.get('/api/streams/live', async (req, res) => {
   try {
+    const { getLiveTvStreams } = require('./services/liveFeedService');
+    const streams = await getLiveTvStreams({ limit: Number(req.query.limit) || 40 });
+    if (streams.length) {
+      res.set('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+      return res.json(streams);
+    }
     if (!pool) return res.json([]);
     await pool.query(`
       CREATE TABLE IF NOT EXISTS live_streams (
@@ -3134,12 +3153,39 @@ app.get('/api/streams/live', async (req, res) => {
         updated_at TIMESTAMPTZ DEFAULT NOW()
       );
     `).catch(() => { });
-    const result = await pool.query("SELECT * FROM live_streams WHERE is_live = true ORDER BY created_at DESC LIMIT 20");
-    res.json(result.rows || []);
+    const result = await pool.query("SELECT * FROM live_streams WHERE is_live = true ORDER BY is_verified DESC, created_at DESC LIMIT 20");
+    return res.json(result.rows || []);
   } catch (err) {
     console.error('Error fetching live streams:', err.message);
-    res.json([]);
+    return res.json([]);
   }
+// ── TV Live Sports Feed (internet-crawled, tamper-proof, automatic) ──
+// Crawls 8 internet sources, matches events to IPTV channels, signs URLs
+app.get('/api/tv/live-sports-feed', async (req, res) => {
+  try {
+    const { getLiveSportsFeed } = require('./services/tvFeedMatcher');
+    const feed = await getLiveSportsFeed({ limit: Number(req.query.limit) || 50 });
+    res.set('Cache-Control', 'public, max-age=45, stale-while-revalidate=90');
+    res.json(feed);
+  } catch (err) {
+    console.error('[TV Feed] Error:', err.message);
+    res.status(502).json({ error: 'Feed unavailable', matches: [], count: 0 });
+  }
+});
+
+// Cron endpoint to force-refresh the TV feed
+app.get('/api/cron/tv-feed-refresh', async (req, res) => {
+  const secret = req.query.secret || req.headers['x-cron-secret'];
+  const cronSec = process.env.CRON_SECRET || 'realssa-cron-secret-2026';
+  if (secret && secret !== cronSec) return res.status(401).json({ error: 'Unauthorized' });
+  try {
+    const { buildLiveSportsFeed } = require('./services/tvFeedMatcher');
+    const feed = await buildLiveSportsFeed({ limit: 50 });
+    res.json({ success: true, count: feed.count, resolution_ms: feed.resolution_ms, channels: feed.channels_loaded });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
 });
 
 // ── YouTube Live News Channels — detects which channels are ACTUALLY streaming ──
@@ -6627,21 +6673,24 @@ app.get('/api/cron/viral-trend-buffer', async (req, res) => {
 // GET /api/streams/live
 // Returns active/verified live match streams for the frontend player
 app.get('/api/streams/live', async (req, res) => {
-  if (process.env.DATABASE_URL) {
-    try {
+  try {
+    const { getLiveTvStreams } = require('./services/liveFeedService');
+    const streams = await getLiveTvStreams({ limit: Number(req.query.limit) || 40 });
+    if (streams.length) {
+      return res.json(streams);
+    }
+    if (process.env.DATABASE_URL) {
       const result = await pool.query(
         `SELECT id, match_id, match_title, home_team, away_team, stream_url, stream_type, quality, language, is_live, is_verified, created_at, updated_at
-         FROM live_streams
-         WHERE is_live = true
-         ORDER BY is_verified DESC, created_at DESC`
+         FROM live_streams WHERE is_live = true ORDER BY is_verified DESC, created_at DESC LIMIT 40`
       );
-      return res.json(result.rows);
-    } catch (err) {
-      console.error('Failed to fetch live streams:', err.message);
-      return res.status(500).json({ error: 'Failed to fetch live streams' });
+      return res.json(result.rows || []);
     }
+    return res.json([]);
+  } catch (err) {
+    console.error('Failed to fetch live streams:', err.message);
+    return res.json([]);
   }
-  res.json([]);
 });
 
 // GET /api/cron/summarize?secret=xxx
@@ -7825,6 +7874,12 @@ if (!process.env.VERCEL) {
     if (pool) {
       initRssBot(pool);
       initSportsBot(pool, notificationService);
+      try { require('./services/liveFeedService').startLiveFeedScheduler(); } catch (liveErr) {
+        console.warn('liveFeed scheduler start failed:', liveErr.message);
+      }
+      try { require('./services/tvFeedMatcher').startTvFeedScheduler(60 * 1000); } catch (tvErr) {
+        console.warn('tvFeedMatcher scheduler start failed:', tvErr.message);
+      }
       initRatesBot(pool);
       initPricesBot(pool);
       console.log('✅ All background cron bots active and running.');
