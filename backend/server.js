@@ -2822,6 +2822,25 @@ app.get('/api/sports/match-sources', async (req, res) => {
   }
 });
 
+// GET /api/sports/resolve-stream?id=..&embed=.. — the Phase-2 sports HLS ladder.
+// Mirrors the movie streamResolver: tries StreamFree → RockyVideo → VidSrc.me →
+// AutoEmbed → generic embed unpack, returns the first working .m3u8 ladder.
+// The SportsPlayer calls this as a FALLBACK when its own directSources are
+// empty or dead, so one dead provider never blanks the match.
+app.get('/api/sports/resolve-stream', async (req, res) => {
+  try {
+    const { resolveSportsStream } = require('./services/sportsStreamResolver');
+    const { id, embed, source } = req.query;
+    if (!id && !embed) return res.status(400).json({ error: 'id or embed required', sources: [] });
+    const result = await resolveSportsStream({ id, embed, source });
+    res.set('Cache-Control', 'public, max-age=120, stale-while-revalidate=300');
+    res.json(result || { provider: null, sources: [] });
+  } catch (err) {
+    console.error('[sportsStreamResolver] /api/sports/resolve-stream failed:', err.message);
+    res.status(502).json({ error: 'Stream resolution failed', sources: [] });
+  }
+});
+
 // GET /api/sports/proxy-stream?url=... — CORS proxy for HLS streams
 //
 // WHY THIS NEEDS URL REWRITING (the bug that made every stream hang):
