@@ -243,6 +243,13 @@ if (process.env.DATABASE_URL) {
         try { require('./services/tvFeedMatcher').startTvFeedScheduler(60 * 1000); } catch (tvErr) {
           console.warn('tvFeedMatcher scheduler start failed:', tvErr.message);
         }
+        // Sports Pre-Warmer + dead-source memory: pre-resolves upcoming fixtures
+        // every 30 min and health-checks every provider every 15 min, so the
+        // first click on a live match hits a warm cache and a dead provider is
+        // skipped instead of blanking the screen.
+        try { require('./services/sportsPrewarmer').startSportsPrewarmScheduler(); } catch (pwErr) {
+          console.warn('sportsPrewarmer scheduler start failed:', pwErr.message);
+        }
         initIntelligenceAgent(pool);
         initTrendingSynthesizer(pool);
         initHotTakesEngine(pool);
