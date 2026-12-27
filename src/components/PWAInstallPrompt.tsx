@@ -13,8 +13,11 @@ const PWAInstallPrompt = () => {
   const [showPrompt, setShowPrompt] = useState(false);
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isDelayedMobileCheck, setIsDelayedMobileCheck] = useState(false);
-
-  if (Capacitor.isNativePlatform()) return null;
+  // Resolved once per mount — Capacitor's native bridge can take a tick to be
+  // ready, so reading it on every render let the early `return null` below
+  // flip hook count between renders (React error #300). State is a stable place
+  // for the platform flag: all hooks are declared before any early return.
+  const [isNative] = useState(() => Capacitor.isNativePlatform());
 
   useEffect(() => {
     // Give 3 seconds to see if beforeinstallprompt event fires before doing fallback checks
@@ -49,6 +52,9 @@ const PWAInstallPrompt = () => {
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
     };
   }, []);
+
+  // Native app: the install prompt is irrelevant (and the native shell hides it).
+  if (isNative) return null;
 
   const handleInstallClick = async () => {
     if (deferredPrompt) {

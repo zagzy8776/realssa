@@ -146,6 +146,26 @@ async function refreshPool() {
       }
     }
     tested += batch.length;
+    if (batches.length > 1) await new Promise(r => setTimeout(r, 200));
+  }
+
+  results.sort((a, b) => a.latency - b.latency);
+  const pool = results.slice(0, MAX_POOL_SIZE);
+
+  const elapsed = ((Date.now() - t0) / 1000).toFixed(1);
+  console.log(`[ProxyPool] ✅ Pool refreshed: ${pool.length}/${tested} proxies alive in ${elapsed}s`);
+  if (pool.length < MIN_POOL_SIZE) {
+    console.warn(`[ProxyPool] ⚠️ Pool small (${pool.length}) — streams may be slow`);
+  }
+
+  _memoryPool = pool;
+  try {
+    await redisService.setCached(POOL_CACHE_KEY, pool, POOL_TTL);
+  } catch (_) {}
+
+  return pool;
+}
+
 // ── Get the current pool ──────────────────────────────────────────────────────
 async function getPool() {
   try {
@@ -178,6 +198,22 @@ async function getPoolStatus() {
     avgLatencyMs: avgLatency,
     updatedAt: new Date().toISOString(),
   };
+}
+
+// ── Mark a proxy as dead (remove from pool) ───────────────────────────────────
+async function markProxyDead(ipPort) {
+  if (!ipPort) return;
+  _memoryPool = _memoryPool.filter(p => p.ipPort !== ipPort);
+  try {
+    const pool = await getPool();
+    const filtered = pool.filter(p => p.ipPort !== ipPort);
+    await redisService.setCached(POOL_CACHE_KEY, filtered, POOL_TTL);
+  } catch (_) {}
+}
+
+// ── Manual proxy test endpoint (for debugging) ────────────────────────────────
+async function manualTestProxy(ipPort) {
+  return testProxy(ipPort, 15000);
 }
 
 // ── Init: auto-refresh on a schedule ──────────────────────────────────────────
@@ -214,37 +250,3 @@ module.exports = {
     PROXY_TEST_URL, PROXY_LIST_SOURCES,
   },
 };
-// ── Mark a proxy as dead (remove from pool) ───────────────────────────────────
-async function markProxyDead(ipPort) {
-  if (!ipPort) return;
-  _memoryPool = _memoryPool.filter(p => p.ipPort !== ipPort);
-  try {
-    const pool = await getPool();
-    const filtered = pool.filter(p => p.ipPort !== ipPort);
-    await redisService.setCached(POOL_CACHE_KEY, filtered, POOL_TTL);
-  } catch (_) {}
-}
-
-// ── Manual proxy test endpoint (for debugging) ────────────────────────────────
-async function manualTestProxy(ipPort) {
-  return testProxy(ipPort, 15000);
-}
-    if (batches.length > 1) await new Promise(r => setTimeout(r, 200));
-  }
-
-  results.sort((a, b) => a.latency - b.latency);
-  const pool = results.slice(0, MAX_POOL_SIZE);
-
-  const elapsed = ((Date.now() - t0) / 1000).toFixed(1);
-  console.log(`[ProxyPool] ✅ Pool refreshed: ${pool.length}/${tested} proxies alive in ${elapsed}s`);
-  if (pool.length < MIN_POOL_SIZE) {
-    console.warn(`[ProxyPool] ⚠️ Pool small (${pool.length}) — streams may be slow`);
-  }
-
-  _memoryPool = pool;
-  try {
-    await redisService.setCached(POOL_CACHE_KEY, pool, POOL_TTL);
-  } catch (_) {}
-
-  return pool;
-}

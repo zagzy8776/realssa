@@ -325,6 +325,12 @@ const apiLimiter = rateLimit({
   limit: 300, // Limit each IP to 300 requests per 15 minutes
   standardHeaders: 'draft-7',
   legacyHeaders: false,
+  // Live HLS playback hits the stream proxy ~2× per few seconds (manifest +
+  // segment), which blew through 300/15min mid-match and stalled the player
+  // on 429. The proxy is the streaming data-plane — it must not be throttled
+  // like the regular JSON API.
+  skip: (req) => typeof req.originalUrl === 'string' &&
+    (req.originalUrl.startsWith('/api/sports/proxy-stream') || req.originalUrl.startsWith('/api/sports/proxy-key')),
   message: { error: 'Too many requests, please try again later.' }
 });
 
@@ -2872,23 +2878,96 @@ function toProxyUrl(absolute, origin) {
 }
 
 function rewritePlaylist(body, targetUrl, origin) {
-  return body.split('\n').map((rawLine) => {
-    const line = rawLine.replace(/\r$/, '');
+  const hlsAes = require('./services/hlsAes');
+
+  // AES-128 handling (the "smart" way):
+  //   The key is a plain 16-byte file, NOT a DRM license. Rather than decrypting
+  //   every segment on every request (server CPU on each user's every fragment),
+  //   we rewrite the `#EXT-X-KEY` URI to OUR key endpoint and let the player
+  //   (hls.js / Safari native HLS) decrypt natively with the key it fetched from
+  //   us. One tiny 16-byte fetch per session — zero per-segment server crypto.
+  //   The rewrite also fixes the mixed-content/CORS problem: the original key
+  //   host is usually `http://` with no CORS headers.
+  const rawLines = body.split('\n').map((l) => l.replace(/\r$/, ''));
+
+  const out = [];
+
+  for (const line of rawLines) {
     const trimmed = line.trim();
-    if (!trimmed) return line;
-    // #EXT-X-KEY / #EXT-X-MAP / #EXT-X-MEDIA carry URI="..." attributes.
-    if (trimmed.startsWith('#') && /URI="/.test(trimmed)) {
-      return line.replace(/URI="([^"]+)"/g, (_m, ref) =>
-        `URI="${toProxyUrl(absoluteUrl(targetUrl, ref), origin)}"`);
+    if (!trimmed) { out.push(line); continue; }
+
+    // ── #EXT-X-KEY ────────────────────────────────────────────────────────
+    if (/^#EXT-X-KEY:/i.test(trimmed)) {
+      const tag = hlsAes.parseKeyTag(trimmed);
+      if (tag.method === 'AES-128' && tag.uri) {
+        const keyUri = absoluteUrl(targetUrl, tag.uri);
+        // Point the player at OUR key endpoint (same origin as this playlist →
+        // no CORS / mixed-content issue). METHOD and any IV attribute are kept
+        // verbatim so the player applies them exactly as RFC 8216 says.
+        const proxiedKeyUri = `${origin}/api/sports/proxy-key?url=${encodeURIComponent(keyUri)}`;
+        out.push(`#EXT-X-KEY:METHOD=AES-128,URI="${proxiedKeyUri}"${tag.iv ? `,IV=${tag.iv}` : ''}`);
+        continue;
+      }
+      if (tag.method === 'NONE') {
+        out.push(line);
+        continue;
+      }
+      // Any other method (SAMPLE-AES etc.) — keep the original tag/line.
+      out.push(line.replace(/URI="([^"]+)"/g, (_m, ref) =>
+        `URI="${toProxyUrl(absoluteUrl(targetUrl, ref), origin)}"`));
+      continue;
     }
-    if (trimmed.startsWith('#')) return line;
-    // A bare line is a child playlist or a media segment.
-    return toProxyUrl(absoluteUrl(targetUrl, trimmed), origin);
-  }).join('\n');
+
+    // ── #EXT-X-MAP / #EXT-X-MEDIA / #EXT-X-I-FRAME-STREAM-INF ─────────────
+    if (trimmed.startsWith('#') && /URI="/.test(trimmed)) {
+      out.push(line.replace(/URI="([^"]+)"/g, (_m, ref) =>
+        `URI="${toProxyUrl(absoluteUrl(targetUrl, ref), origin)}"`));
+      continue;
+    }
+    if (trimmed.startsWith('#')) { out.push(line); continue; }
+
+    // ── Bare line: a child playlist or a media segment ─────────────────────
+    const abs = absoluteUrl(targetUrl, trimmed);
+    out.push(toProxyUrl(abs, origin));
+  }
+
+  return out.join('\n');
 }
 
-app.get('/api/sports/proxy-stream', async (req, res) => {
+// GET /api/sports/proxy-key?url=... — serves the 16-byte AES-128 HLS key.
+//
+// The playlist rewrite points `#EXT-X-KEY` URIs here so the PLAYER fetches the
+// key from us (same origin → no CORS/mixed-content), and decrypts natively.
+// The upstream key host is usually plain http:// with no CORS headers — the
+// browser would block it on our https page. Here it's a tiny 16-byte response
+// cached in-process + HTTP-cached, so it costs nothing per segment.
+app.get('/api/sports/proxy-key', async (req, res) => {
   const { url } = req.query;
+  if (!url) return res.status(400).send('Missing url parameter');
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Range');
+  try {
+    const hlsAes = require('./services/hlsAes');
+    const key = await hlsAes.fetchKey(String(url));   // in-memory cache 30 min
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    return res.send(key);
+  } catch (err) {
+    console.warn('[Stream Proxy] AES key fetch failed:', url, err.message);
+    return res.status(502).send('Key fetch failed');
+  }
+});
+
+app.options('/api/sports/proxy-key', (req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Range');
+  res.sendStatus(204);
+});
+
+app.get('/api/sports/proxy-stream', async (req, res) => {
+  const { url, k: keyUri, iv: ivHex } = req.query;
   if (!url) return res.status(400).send('Missing url parameter');
 
   // NOTE: no longer requires ".m3u8" in the URL — plenty of IPTV CDNs use
@@ -2910,7 +2989,7 @@ app.get('/api/sports/proxy-stream', async (req, res) => {
     });
 
     const ctype = String(response.headers['content-type'] || '');
-    const buf = Buffer.isBuffer(response.data) ? response.data : Buffer.from(response.data);
+    let buf = Buffer.isBuffer(response.data) ? response.data : Buffer.from(response.data);
     const head = buf.slice(0, 256).toString('utf8');
     const isPlaylist = ctype.includes('mpegurl')
       || ctype.includes('m3u')
@@ -2945,6 +3024,29 @@ app.get('/api/sports/proxy-stream', async (req, res) => {
       try { require('./services/sportsStreamService').markChannelDead(targetUrl); } catch (_) {}
       return res.status(502).send('Upstream returned a non-media document');
     }
+
+    // AES-128 "license" segments: the playlist asked us to decrypt this segment
+    // (key URI + IV travel on the URL). We fetch the key ourselves and return
+    // PLAIN MPEG-TS — so the player needs no key host / license at all.
+    if (keyUri && ivHex) {
+      try {
+        const hlsAes = require('./services/hlsAes');
+        const key = await hlsAes.fetchKey(String(keyUri));
+        const iv = Buffer.from(String(ivHex), 'hex');
+        if (iv.length === 16) {
+          const plain = hlsAes.decryptSegment(buf, key, iv);
+          // A TS segment starts with 0x47 sync byte (every 188 bytes). If the
+          // decrypted bytes don't look like TS, fall back to the raw buffer so
+          // the player still gets something rather than a hard failure.
+          if (plain.length > 0 && plain[0] === 0x47) {
+            buf = plain;
+          }
+        }
+      } catch (decErr) {
+        console.warn('[Stream Proxy] AES-128 decrypt failed, relaying raw:', targetUrl, decErr.message);
+      }
+    }
+
     res.setHeader('Content-Type', ctype || 'video/mp2t');
     res.setHeader('Cache-Control', 'public, max-age=300');
     return res.send(buf);

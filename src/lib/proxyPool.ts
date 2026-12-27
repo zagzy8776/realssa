@@ -129,16 +129,14 @@ export async function proxyStreamUrl(url: string): Promise<string> {
   if (url.includes('/api/sports/proxy-stream')) return url;
   if (!/^https?:\/\//i.test(url)) return url;
 
-  const proxy = await getBestProxy();
-  if (proxy) {
-    const proxied = `http://${proxy.ipPort}/${encodeURIComponent(url)}`;
-    console.log(`[ProxyPool] Using proxy ${proxy.ipPort} for stream`);
-    return proxied;
-  }
-
-  const fallback = `${BACKEND_PROXY_PREFIX}${encodeURIComponent(url)}`;
-  console.log(`[ProxyPool] No external proxy — using backend fallback`);
-  return fallback;
+  // Our own backend proxy is the single source of truth for playback:
+  //   • rewrites child playlist / segment URLs so HLS resolves through us
+  //   • strips the AES-128 `#EXT-X-KEY` "license" and returns DECRYPTED MPEG-TS
+  //   • adds CORS headers
+  // A raw external forward proxy returns the playlist untouched (key + IV
+  // still inside), so the player has to fetch a key host that is usually
+  // http-only / CORS-blocked. Always route through the backend for playback.
+  return `${BACKEND_PROXY_PREFIX}${encodeURIComponent(url)}`;
 }
 
 export async function refreshProxyPool(): Promise<void> {

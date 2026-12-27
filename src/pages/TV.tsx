@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Maximize, Pause, Play, Radio, Volume2 } from 'lucide-react';
-import { apiUrl } from '@/lib/api-base';
+import { apiUrl, API_BASE_URL } from '@/lib/api-base';
 import { fetchWithRetry } from '@/lib/fetchWithRetry';
 import { HlsPlayer } from '@/components/HlsPlayer';
 import MatchRow from '@/components/MatchRow';
@@ -157,6 +157,9 @@ export default function TV() {
   const [feedStale, setFeedStale] = useState(false);
   const [selectedChannel, setSelectedChannel] = useState<TvChannel | null>(null);
   const [selectedStream, setSelectedStream] = useState<TvStream | null>(null);
+  // Ordered proxied HLS sources for the current match — the player's failover
+  // chain (a dead leading CDN must cascade to the next instead of stalling).
+  const [fallbackSrcs, setFallbackSrcs] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [focusedIndex, setFocusedIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(true);
@@ -182,8 +185,13 @@ export default function TV() {
     if (!originalUrl) return originalUrl;
     if (originalUrl.includes('/api/sports/proxy-stream')) return originalUrl;
     if (!/^https?:\/\//i.test(originalUrl)) return originalUrl;
-    return apiUrl(`/api/sports/proxy-stream?url=${encodeURIComponent(originalUrl)}`);
+    // Built straight from API_BASE_URL — NOT apiUrl(), which appends
+    // `&deviceId=…` and broke the HLS detection check downstream.
+    return `${API_BASE_URL}/api/sports/proxy-stream?url=${encodeURIComponent(originalUrl)}`;
   }, []);
+
+  // A `.m3u8` URL is HLS regardless of any query string (e.g. `…index.m3u8&deviceId=…`).
+  const isHlsUrl = useCallback((url: string | undefined | null): boolean => !!url && /\.m3u8/i.test(url), []);
 
   // Check if a URL is a provider embed page (not playable natively in <video>)
   const isEmbedUrl = useCallback((url: string): boolean => {
@@ -194,6 +202,23 @@ export default function TV() {
       || /crackstreams\.top/i.test(url)
       || /buffstreams\.tv/i.test(url);
   }, []);
+
+  // Build the ordered HLS source ladder (best first) and proxy each URL.
+  // Dead / embed entries are dropped; the first is the primary, the rest
+  // become HlsPlayer's failover chain so a dead CDN never stalls the TV.
+  const buildHlsLadder = useCallback((sources: Array<{ url: string }>): string[] => {
+    const urls = sources
+      .map(s => s?.url)
+      .filter((u): u is string => !!u && isHlsUrl(u) && !isEmbedUrl(u));
+    const seen = new Set<string>();
+    const ladder: string[] = [];
+    for (const u of urls) {
+      if (seen.has(u)) continue;
+      seen.add(u);
+      ladder.push(proxyStreamUrl(u));
+    }
+    return ladder;
+  }, [isHlsUrl, isEmbedUrl, proxyStreamUrl]);
 
   // ── playTvMatch — the TV "What's On Now" click handler ──
   // EXACT-MATCH GUARANTEE (F1): every row must do SOMETHING on click, even
@@ -218,9 +243,13 @@ export default function TV() {
     if (best?.url) {
       const isHls = /\.m3u8/i.test(best.url);
       const isEmbed = isEmbedUrl(best.url);
-      // Resolve through the proxy pool async — the player will pick it up
-      // when stream_url is set
-      const resolvedUrl = isHls ? proxyStreamUrl(best.url) : best.url;
+      // The full HLS ladder becomes the failover chain: the feed's first .m3u8
+      // is often a dead host (403 → proxy 502). HlsPlayer walks the ladder
+      // instead of sitting on a dead source.
+      const ladder = isHls ? buildHlsLadder(sources) : [];
+      const primary = isHls ? (ladder[0] || proxyStreamUrl(best.url)) : best.url;
+      const resolvedUrl = primary;
+      setFallbackSrcs(ladder.slice(1));
       setSelectedStream({
         id: match.id, match_id: match.id, match_title: match.event,
         home_team: match.home || '', away_team: match.away || '', league: match.league,
@@ -248,16 +277,18 @@ export default function TV() {
       return (overlap(sh, mh) || overlap(sh, ma)) && (overlap(sa, mh) || overlap(sa, ma));
     });
     if (overlapping?.stream_url) {
+      setFallbackSrcs([]);
       setSelectedStream(overlapping); setSelectedChannel(null); setIsPlaying(true); wakeControls();
       return;
     }
+    setFallbackSrcs([]);
     setSelectedStream({
       id: match.id, match_id: match.id, match_title: match.event,
       home_team: match.home || '', away_team: match.away || '', league: match.league,
       stream_url: '', stream_type: 'hls', quality: 'Pending', language: 'English',
     });
     setSelectedChannel(null); setIsPlaying(true); wakeControls();
-  }, [streams, wakeControls]);
+  }, [streams, wakeControls, buildHlsLadder, isEmbedUrl, proxyStreamUrl]);
 
   const loadStreams = useCallback(async () => {
     setLoading(true);
@@ -367,7 +398,9 @@ export default function TV() {
         handoffDone.current = true;
         const isHls = best?.url ? /\.m3u8/i.test(best.url) : false;
         const isEmbed = best?.url ? isEmbedUrl(best.url) : false;
-        const handoffResolvedUrl = isHls && best?.url ? proxyStreamUrl(best.url) : (best?.url || '');
+        const ladder = isHls ? buildHlsLadder(directSources) : [];
+        const handoffResolvedUrl = isHls ? (ladder[0] || (best?.url ? proxyStreamUrl(best.url) : '')) : (best?.url || '');
+        setFallbackSrcs(ladder.slice(1));
         setSelectedStream({
           id: (handoff.id as string) || matchId || 'handoff',
           match_id: (handoff.id as string) || matchId || '',
@@ -393,13 +426,14 @@ export default function TV() {
         return;
       }
     }
-  }, [location.search, location.state, liveFeed, selectedStream, playTvMatch]);
+  }, [location.search, location.state, liveFeed, selectedStream, playTvMatch, buildHlsLadder, isEmbedUrl, proxyStreamUrl]);
 
   const activate = useCallback((index: number) => {
     const item = items[index];
     if (!item) return;
     setFocusedIndex(index);
     setIsPlaying(true);
+    setFallbackSrcs([]);
     if (item.kind === 'channel') {
       setSelectedChannel(item.channel);
       setSelectedStream(null);
@@ -460,8 +494,8 @@ export default function TV() {
       <main className="mx-auto flex min-h-screen max-w-[1800px] flex-col gap-8 px-8 pb-12 pt-24 xl:px-14">
         <section className="relative overflow-hidden rounded-3xl border border-white/10 bg-black shadow-2xl shadow-black/40">
           <div className="relative aspect-video min-h-[360px] w-full">
-            {isPlaying && streamUrl && /\.m3u8(?:$|[?#])/i.test(streamUrl) ? (
-              <HlsPlayer src={streamUrl} autoPlay controls className="object-contain" />
+            {isPlaying && streamUrl && isHlsUrl(streamUrl) ? (
+              <HlsPlayer src={streamUrl} autoPlay controls className="object-contain" fallbackSrcs={fallbackSrcs} />
             ) : isPlaying && (selectedChannel?.embedUrl || streamUrl) ? (
               <iframe
                 title={playerTitle}
