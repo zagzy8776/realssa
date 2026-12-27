@@ -441,10 +441,20 @@ export default function SportsPlayer({
       const results = await Promise.all(sources.map(s => probeManifest(s.url)));
       if (cancelled || preflightRunRef.current !== runId) return;
 
-      const alive = sources.filter((_, i) => results[i] !== 'dead');
+      // THREE tiers, not two. The old code kept `alive` (which included
+      // 'unknown' — non-HLS embed pages) ahead of `dead`, so an embed URL
+      // (an HTML page, not a manifest) stayed FIRST. hls.js then tried to
+      // play an HTML document as a stream, errored, burned a 15s watchdog +
+      // 10s CORS retry, and only THEN cascaded to a real .m3u8 — 25s of
+      // "Connecting…" before anything played. Now:
+      //   1. 'alive'  → real .m3u8 manifests that answered (play these first)
+      //   2. 'unknown' → non-HLS embed pages (fallback, not first)
+      //   3. 'dead'   → hosts that did not answer (last resort)
+      const alive = sources.filter((_, i) => results[i] === 'alive');
+      const unknown = sources.filter((_, i) => results[i] === 'unknown');
       const dead = sources.filter((_, i) => results[i] === 'dead');
 
-      if (alive.length === 0) {
+      if (alive.length === 0 && unknown.length === 0) {
         setAllSourcesDead(true);
         setPreflighting(false);
         setStatus('error');
@@ -452,7 +462,7 @@ export default function SportsPlayer({
         return;
       }
 
-      const ordered = [...alive, ...dead];
+      const ordered = [...alive, ...unknown, ...dead];
       const changed = ordered.map(s => s.url).join('|') !== sources.map(s => s.url).join('|');
       if (changed) setSources(ordered);
       setPreflighting(false);

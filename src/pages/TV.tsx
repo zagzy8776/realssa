@@ -183,7 +183,14 @@ export default function TV() {
   //   4. last resort — select the match anyway so the player opens with the
   //      match title and the SportsPlayer ladder/probe takes over.
   const playTvMatch = useCallback((match: TvLiveMatch) => {
-    const best = match.directSources?.find(s => s?.url) || match.directSources?.[0];
+    // Prefer a STREAMABLE .m3u8 source over an embed HTML page. The feed's
+    // directSources[0] is often an embed (strmfree.st/embed/...) — an HTML
+    // page, not a manifest. Playing it natively via HlsPlayer fails; only the
+    // iframe path works. So pick a real .m3u8 first (broadcaster/IPTV channel),
+    // and fall back to the embed only when no manifest exists.
+    const sources = match.directSources || [];
+    const m3u8 = sources.find(s => s?.url && /\.m3u8(?:$|[?#])/i.test(s.url));
+    const best = m3u8 || sources.find(s => s?.url) || sources[0];
     if (best?.url) {
       setSelectedStream({
         id: match.id, match_id: match.id, match_title: match.event,

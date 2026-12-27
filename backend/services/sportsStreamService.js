@@ -2440,7 +2440,7 @@ async function enrichMatchFeed(feed, pool) {
   return feed;
 }
 
-module.exports = { getMatches, getMatchSources, markChannelDead, getInstantFeedSources, enrichMatchFeed, _test: {
+module.exports = { getMatches, getMatchSources, markChannelDead, getInstantFeedSources, enrichMatchFeed, getIptvChannels, _test: {
   normalizeTeam, tokenSet, teamScore, teamTokens, parseM3u: parseIptvPlaylist, dedupeChannels: null,
   fetchStreamedMatches, fetchEspnMatches, fetchDbMatches, mergeMatches, buildFeed,
   fetchRockyVideoMatches, fetchStrmFreeMatches, resolveRockyVideoStream, resolveStrmFreeStream, resolveEventStreams, mergeEventEmbeds, saveLiveStreams,
