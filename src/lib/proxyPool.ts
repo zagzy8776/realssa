@@ -34,7 +34,7 @@ const POOL_REFRESH_MS = 5 * 60 * 1000;
 const PROXY_PROBE_TIMEOUT_MS = 4000;
 const LOCAL_STORAGE_KEY = 'realssa_proxy_pool';
 const BACKEND_PROXY_PREFIX = `${API_BASE_URL}/api/sports/proxy-stream?url=`;
-// ── Load/save pool to localStorage for instant-on across page loads ──
+
 function persistPool(pool: PoolProxy[]) {
   try { localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify({ pool, at: Date.now() })); }
   catch { /* storage full */ }
@@ -51,7 +51,6 @@ function loadPersistedPool(): PoolProxy[] | null {
   } catch { return null; }
 }
 
-// ── Fetch the proxy pool from backend ──
 async function fetchPool(): Promise<PoolProxy[]> {
   try {
     const res = await fetch(apiUrl('/api/proxy/pool'), {
@@ -69,7 +68,8 @@ async function fetchPool(): Promise<PoolProxy[]> {
     console.warn('[ProxyPool] Failed to fetch pool:', err);
     return [];
   }
-// ── Quick-probe a proxy to see if it's still alive ──
+}
+
 async function probeProxy(ipPort: string): Promise<boolean> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), PROXY_PROBE_TIMEOUT_MS);
@@ -86,24 +86,35 @@ async function probeProxy(ipPort: string): Promise<boolean> {
   }
 }
 
-// ── Get the best available proxy from the pool ──
 async function getBestProxy(): Promise<{ ipPort: string } | null> {
   const now = Date.now();
-
   if (_pool.length === 0 || now - _lastFetch > POOL_REFRESH_MS) {
     const persisted = loadPersistedPool();
     _pool = persisted && persisted.length > 0 ? persisted : await fetchPool();
     _lastFetch = now;
     _poolIdx = 0;
   }
+  if (_pool.length === 0) return null;
 
-// ── Report a proxy as dead (remove from local pool + notify backend) ──
+  const startIdx = _poolIdx;
+  let attempts = 0;
+  while (attempts < _pool.length) {
+    const candidate = _pool[_poolIdx % _pool.length];
+    attempts++;
+    _poolIdx = (_poolIdx + 1) % _pool.length;
+    const alive = await probeProxy(candidate.ipPort);
+    if (alive) return { ipPort: candidate.ipPort };
+  }
+
+  _pool = [];
+  _lastFetch = 0;
+  return null;
+}
+
 async function markProxyDead(ipPort: string) {
   console.log(`[ProxyPool] Marking proxy dead: ${ipPort}`);
-
   _pool = _pool.filter(p => p.ipPort !== ipPort);
   persistPool(_pool);
-
   try {
     await fetch(apiUrl('/api/proxy/pool/mark-dead'), {
       method: 'POST',
@@ -113,9 +124,6 @@ async function markProxyDead(ipPort: string) {
   } catch { /* silent */ }
 }
 
-// ── Proxy a stream URL through the best available proxy ──
-// Returns a URL routed through a working proxy, or falls back to
-// the backend's own /api/sports/proxy-stream when no external proxy works.
 export async function proxyStreamUrl(url: string): Promise<string> {
   if (!url) return url;
   if (url.includes('/api/sports/proxy-stream')) return url;
@@ -133,36 +141,16 @@ export async function proxyStreamUrl(url: string): Promise<string> {
   return fallback;
 }
 
-// ── Force a fresh pool fetch ──
 export async function refreshProxyPool(): Promise<void> {
   _pool = await fetchPool();
   _lastFetch = Date.now();
   _poolIdx = 0;
 }
 
-// ── Get pool status for debugging ──
 export function getProxyPoolStatus() {
   return {
     poolSize: _pool.length,
     lastFetch: _lastFetch,
     currentIndex: _poolIdx,
   };
-}
-  if (_pool.length === 0) return null;
-
-  const startIdx = _poolIdx;
-  let attempts = 0;
-  while (attempts < _pool.length) {
-    const candidate = _pool[_poolIdx % _pool.length];
-    attempts++;
-    _poolIdx = (_poolIdx + 1) % _pool.length;
-
-    const alive = await probeProxy(candidate.ipPort);
-    if (alive) return { ipPort: candidate.ipPort };
-  }
-
-  _pool = [];
-  _lastFetch = 0;
-  return null;
-}
 }
