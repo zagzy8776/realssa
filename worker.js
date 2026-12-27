@@ -57,11 +57,16 @@ const categories = ['nigerian-news', 'ghana', 'kenya', 'south-africa', 'uk', 'us
         for (const category of categories) {
           const target = new URL('/api/cron/ingest', apiOrigin(env));
           target.searchParams.set('category', category);
-          await fetch(target.toString(), { method: 'POST', headers: { Authorization: 'Bearer ' + secret } }).then(r => console.log('[Cron] direct ingest', category, r.status)).catch(e => console.error('[Cron] direct ingest failed', e.message));
+          const response = await fetch(target.toString(), { method: 'POST', headers: { Authorization: 'Bearer ' + secret } });
+          if (!response.ok) throw new Error(`direct ingest ${category} returned HTTP ${response.status}`);
+          console.log('[Cron] direct ingest', category, response.status);
         }
       }
     }
-  } catch (e) { console.error('[Cron] RSS ingestion failed:', e.message); }
+  } catch (e) {
+    console.error('[Cron] RSS ingestion failed:', e.message);
+    throw e;
+  }
 }
 async function handleEnqueueJob(env, request) {
   if (!env.REALSSA_QUEUE) return json(503, { error: 'Queue is not configured' });
@@ -73,6 +78,17 @@ async function handleEnqueueJob(env, request) {
     await env.REALSSA_QUEUE.send({ type, category, timestamp: new Date().toISOString() });
     return json(202, { ok: true, queued: true, type, category });
   } catch (e) { return json(500, { error: 'Failed to enqueue job', detail: e.message }); }
+}
+async function callBackendCron(env, path) {
+  const secret = env.CRON_SECRET;
+  if (!secret) throw new Error('CRON_SECRET is not configured');
+  const target = new URL(path, apiOrigin(env));
+  const response = await fetch(target.toString(), {
+    method: 'GET',
+    headers: { Authorization: 'Bearer ' + secret, 'x-cron-secret': secret },
+  });
+  if (!response.ok) throw new Error(`${path} returned HTTP ${response.status}`);
+  return response;
 }
 export default {
   async fetch(request, env, ctx) {
@@ -103,8 +119,15 @@ export default {
   async scheduled(controller, env, ctx) {
     const cron = controller.cron;
     if (cron === '*/15 * * * *') ctx.waitUntil(handleCronRssIngestion(env));
-    else if (cron === '*/30 * * * *' || cron === '0 */6 * * *' || cron === '0 3 * * *') {
-      console.log('[Cron] backend-owned job:', cron);
+    else if (cron === '*/30 * * * *') {
+      ctx.waitUntil(callBackendCron(env, '/api/cron/sports').then(() => console.log('[Cron] sports refresh started')));
+      ctx.waitUntil(callBackendCron(env, '/api/cron/streams').then(() => console.log('[Cron] stream refresh started')));
+    } else if (cron === '0 */6 * * *') {
+      ctx.waitUntil(callBackendCron(env, '/api/cron/sports?standings=true').then(() => console.log('[Cron] standings refresh started')));
+    } else if (cron === '0 3 * * *') {
+      // Use the existing authenticated feed-health route for the daily maintenance
+      // cycle; failures remain rejected so Cloudflare observability records them.
+      ctx.waitUntil(callBackendCron(env, '/api/cron/feed-health').then(() => console.log('[Cron] feed health check completed')));
     }
   },
   async queue(batch, env, ctx) {

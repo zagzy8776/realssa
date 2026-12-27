@@ -9,6 +9,41 @@ import { useWeather } from '@/hooks/useWeather';
 import { normalizeFeedMatches, type FeedMatch } from '@/lib/sportsMatchNormalize';
 import CrestImage from '@/components/CrestImage';
 
+const SPORTS_CACHE_KEY = 'realssa_home_sports_v1';
+
+const FALLBACK_MATCHES: FeedMatch[] = [{
+  id: 'sports-centre',
+  event: 'Sports Centre',
+  home: 'Live fixtures',
+  away: 'Updated automatically',
+  homeCrest: null,
+  awayCrest: null,
+  league: 'RealSSA Sports',
+  sport: 'Football',
+  kickoff: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+  status: 'scheduled',
+  isLive: false,
+  score: null,
+  liveDetail: null,
+  time: 'See fixtures',
+  directSources: [],
+  exactEmbedUrl: null,
+}];
+
+function readSportsCache(): FeedMatch[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(SPORTS_CACHE_KEY) || 'null');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeSportsCache(matches: FeedMatch[]) {
+  if (!matches.length) return;
+  try { localStorage.setItem(SPORTS_CACHE_KEY, JSON.stringify(matches)); } catch { /* storage is optional */ }
+}
+
 /**
  * HomepageSportsHub — Google-style sports + weather section for the homepage.
  * Secretly aggregates from RockyVideo, StreamFree, ESPN, TheSportsDB, and
@@ -34,9 +69,9 @@ function formatKickoff(iso: string): string {
 function WeatherCard({ weather, loading }: { weather: ReturnType<typeof useWeather>['weather']; loading: boolean }) {
   if (loading || !weather) {
     return (
-      <div className="flex h-full min-h-[180px] flex-col items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] p-5">
-        <Cloud className="h-8 w-8 animate-pulse text-white/30" />
-        <span className="mt-2 text-[10px] text-white/40">Loading weather…</span>
+      <div className="flex min-h-[92px] flex-col items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] p-3">
+        <Cloud className="h-6 w-6 animate-pulse text-white/30" />
+        <span className="mt-1 text-[10px] text-white/40">Weather unavailable</span>
       </div>
     );
   }
@@ -51,7 +86,7 @@ function WeatherCard({ weather, loading }: { weather: ReturnType<typeof useWeath
   else if (isCloudy) { Icon = Cloud; iconColor = 'text-slate-400'; bg = 'from-slate-600/15 via-slate-700/10 to-transparent'; }
   else if (isNight) { Icon = Cloud; iconColor = 'text-indigo-300'; bg = 'from-indigo-900/25 via-purple-900/15 to-transparent'; }
   return (
-    <div className={`relative flex h-full min-h-[180px] flex-col justify-between overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-br ${bg} p-5 shadow-xl backdrop-blur-sm`}>
+    <div className={`relative flex h-full min-h-[140px] flex-col justify-between overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-br ${bg} p-4 shadow-xl backdrop-blur-sm`}>
       {isSunny && <div className="pointer-events-none absolute -right-8 -top-8 h-24 w-24 rounded-full bg-amber-400/20 blur-3xl" />}
       <div className="relative flex items-start justify-between">
         <div>
@@ -188,6 +223,7 @@ function LeagueTableCard() {
   const [rows, setRows] = useState<StandingRow[]>([]);
   const [scrapedAt, setScrapedAt] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -201,10 +237,13 @@ function LeagueTableCard() {
         setRows(Array.isArray(data?.standings) ? data.standings : []);
         setScrapedAt(data?.scraped_at || null);
       })
-      .catch(() => { if (!cancelled) setRows([]); })
-      .finally(() => { if (!cancelled) setLoading(false); });
+      .catch(() => {
+        if (!cancelled) setRows([]); })
+      .finally(() => { if (!cancelled) { setLoading(false); setHasLoaded(true); } });
     return () => { cancelled = true; };
   }, [slug]);
+
+  if (hasLoaded && !loading && rows.length === 0) return null;
 
   return (
     <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#111827]">
@@ -222,7 +261,7 @@ function LeagueTableCard() {
           {[1, 2, 3, 4, 5].map(i => <div key={i} className="h-6 animate-pulse rounded bg-white/[0.04]" />)}
         </div>
       ) : rows.length === 0 ? (
-        <p className="px-4 py-8 text-center text-xs text-slate-500">No standings available for this league yet.</p>
+        null
       ) : (
         <>
           <div className="max-h-[420px] overflow-y-auto scrollbar-hide">
@@ -271,9 +310,10 @@ function LeagueTableCard() {
 // ── Main Component ──
 export default function HomepageSportsHub() {
   const { weather, loading: weatherLoading } = useWeather();
-  const [matches, setMatches] = useState<FeedMatch[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [matches, setMatches] = useState<FeedMatch[]>(() => readSportsCache());
+  const [loading, setLoading] = useState(() => readSportsCache().length === 0);
   const [refreshing, setRefreshing] = useState(false);
+  const [feedError, setFeedError] = useState(false);
 
   const loadMatches = useCallback(async (manual = false) => {
     if (manual) setRefreshing(true);
@@ -281,10 +321,17 @@ export default function HomepageSportsHub() {
       const res = await fetch(apiUrl('/api/sports/matches'), {
         headers: { Accept: 'application/json' }, cache: 'no-store',
       });
-      if (!res.ok) return;
+      if (!res.ok) throw new Error(`Sports API ${res.status}`);
       const payload = await res.json();
-      setMatches(normalizeFeedMatches(payload));
-    } catch { /* Homepage news remains available if the sports feed is down. */ }
+      const nextMatches = normalizeFeedMatches(payload);
+      if (!nextMatches.length) throw new Error('Sports API returned no matches');
+      setMatches(nextMatches);
+      writeSportsCache(nextMatches);
+      setFeedError(false);
+    } catch {
+      setFeedError(true);
+      setMatches(current => current.length ? current : FALLBACK_MATCHES);
+    }
     finally { setLoading(false); setRefreshing(false); }
   }, []);
 
@@ -334,8 +381,8 @@ export default function HomepageSportsHub() {
         <div className="lg:col-span-1"><WeatherCard weather={weather} loading={weatherLoading} /></div>
         <div className="lg:col-span-3">
           {loading ? (
-            <div className="flex gap-3 overflow-hidden">
-              {[1, 2, 3, 4].map(i => <div key={i} className="h-[200px] w-[260px] shrink-0 animate-pulse rounded-2xl border border-white/5 bg-white/[0.04]" />)}
+            <div className="flex min-h-[92px] items-center gap-3 overflow-hidden">
+              {[1, 2, 3].map(i => <div key={i} className="h-[92px] w-[220px] shrink-0 animate-pulse rounded-2xl border border-white/5 bg-white/[0.04]" />)}
             </div>
           ) : liveMatches.length > 0 ? (
             <div>
@@ -347,11 +394,19 @@ export default function HomepageSportsHub() {
                 {liveMatches.map(match => <LiveMatchCard key={match.id} match={match} />)}
               </div>
             </div>
+          ) : upcomingMatches.length > 0 ? (
+            <div>
+              <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">
+                <Clock className="mr-1.5 inline h-3 w-3 align-middle" /> Upcoming Fixtures
+              </h3>
+              <div className="flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2 scrollbar-hide">
+                {upcomingMatches.slice(0, 4).map(match => <UpcomingCard key={match.id} match={match} />)}
+              </div>
+            </div>
           ) : (
-            <div className="flex h-full min-h-[180px] flex-col items-center justify-center rounded-2xl border border-dashed border-white/10 bg-white/[0.02] p-6 text-center">
-              <Trophy className="h-8 w-8 text-slate-600" />
-              <p className="mt-2 text-sm font-semibold text-slate-400">No live matches right now</p>
-              <p className="mt-1 text-[11px] text-slate-500">Check back soon — fixtures update automatically</p>
+            <div className="flex min-h-[92px] flex-col items-center justify-center rounded-2xl border border-dashed border-white/10 bg-white/[0.02] p-3 text-center">
+              <Trophy className="h-5 w-5 text-slate-600" />
+              <p className="mt-1 text-xs font-semibold text-slate-400">Sports fixtures loading</p>
             </div>
           )}
         </div>
@@ -370,12 +425,12 @@ export default function HomepageSportsHub() {
       )}
 
       {/* League tables */}
-      <div className="mt-4">
+      {loading || upcomingMatches.length > 0 ? <div className="mt-4">
         <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">
           <Trophy className="mr-1.5 inline h-3 w-3 align-middle" /> League Tables
         </h3>
         <LeagueTableCard />
-      </div>
+      </div> : null}
     </section>
   );
 }

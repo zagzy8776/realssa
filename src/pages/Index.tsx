@@ -187,7 +187,13 @@ const Index = () => {
       const readList = async (path: string) => {
         // The Vercel candidate pool and featured headlines are public and ranked on-device.
         const shared = !Capacitor.isNativePlatform() && path.startsWith('/api/articles');
-        const response = await fetch(shared ? API_BASE_URL + path : apiUrl(path), { signal: request.signal });
+        const timeout = new AbortController();
+        const abortOnCleanup = () => timeout.abort();
+        const timer = window.setTimeout(() => timeout.abort(), path.includes('/articles?') ? 12000 : 8000);
+        request.signal.addEventListener('abort', abortOnCleanup, { once: true });
+        const response = await fetch(shared ? API_BASE_URL + path : apiUrl(path), { signal: timeout.signal });
+        window.clearTimeout(timer);
+        request.signal.removeEventListener('abort', abortOnCleanup);
         if (!response.ok) throw new Error(`Home feed returned ${response.status}`);
         const rows = await response.json();
         if (!Array.isArray(rows)) throw new Error('Invalid home feed');
@@ -199,13 +205,20 @@ const Index = () => {
         const items = rows.filter(isNotPunch);
         if (!request.signal.aborted && items.length) setStories(items);
         return items.length ? items : cachedStories;
-      }).catch(() => cachedStories);
+      }).catch((error) => {
+        if (!request.signal.aborted) console.warn('[Homepage] featured request failed:', error);
+        return cachedStories;
+      });
       void readList('/api/stories/grouped').then(groups => {
         if (request.signal.aborted) return;
         setStoryGroups(groups
           .map(g => ({ ...g, sources: (g.sources || []).filter(isNotPunch) }))
           .filter(g => g.sources.length));
-      }).catch(() => {});
+      }).catch((error) => {
+        // Optional grouped stories must never block or reserve homepage space.
+        if (!request.signal.aborted) console.warn('[Homepage] grouped stories request failed:', error);
+        if (!request.signal.aborted) setStoryGroups([]);
+      });
 
       const initialLimit = 48;
       const initialNews = await readList(`/api/articles?limit=${initialLimit}&candidates=1${isRefresh ? '&fresh=1' : ''}`);
