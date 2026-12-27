@@ -1,13 +1,28 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
-  Trophy, Play, Cloud, Sun, CloudRain, Wind, Droplets,
-  Clock, RefreshCw, Activity, ChevronRight,
+  Trophy, Cloud, Sun, CloudRain, Wind, Droplets,
+  Clock, RefreshCw, ChevronRight,
 } from 'lucide-react';
 import { apiUrl } from '@/lib/api-base';
 import { useWeather } from '@/hooks/useWeather';
 import { normalizeFeedMatches, type FeedMatch } from '@/lib/sportsMatchNormalize';
-import CrestImage from '@/components/CrestImage';
+import MatchRow from '@/components/MatchRow';
+
+// ── Homepage rail handoff ──
+// The homepage cards are <Link>s to /cinema?match=<id> carrying the fixture
+// as router state. MatchRow is a button, so we route through useNavigate with
+// the identical handoff payload CinemaHub's deep-link effect expects.
+function useMatchHandoff() {
+  const navigate = useNavigate();
+  return (match: FeedMatch) => navigate(`/cinema?match=${encodeURIComponent(match.id)}`, {
+    state: { sportsMatch: {
+      id: match.id, event: match.event, home: match.home, away: match.away,
+      homeCrest: match.homeCrest, awayCrest: match.awayCrest, league: match.league,
+      sport: match.sport, kickoff: match.kickoff, exactEmbedUrl: match.exactEmbedUrl,
+    } },
+  });
+}
 
 const SPORTS_CACHE_KEY = 'realssa_home_sports_v1';
 
@@ -49,21 +64,6 @@ function writeSportsCache(matches: FeedMatch[]) {
  * Secretly aggregates from RockyVideo, StreamFree, ESPN, TheSportsDB, and
  * our IPTV library, then presents everything as OUR data.
  */
-
-function formatKickoff(iso: string): string {
-  if (!iso) return 'TBC';
-  try {
-    const d = new Date(iso);
-    if (isNaN(d.getTime())) return 'TBC';
-    const today = new Date();
-    const tomorrow = new Date(today); tomorrow.setDate(today.getDate() + 1);
-    if (d.toDateString() === today.toDateString())
-      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    if (d.toDateString() === tomorrow.toDateString())
-      return `Tomorrow ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-    return d.toLocaleDateString([], { day: 'numeric', month: 'short' });
-  } catch { return 'TBC'; }
-}
 
 // ── Weather Card ──
 function WeatherCard({ weather, loading }: { weather: ReturnType<typeof useWeather>['weather']; loading: boolean }) {
@@ -107,102 +107,6 @@ function WeatherCard({ weather, loading }: { weather: ReturnType<typeof useWeath
   );
 }
 
-// ── Live Match Card ──
-// Some live rows are broadcaster channels, not fixtures (Sky Sports F1,
-// Willow, RedZone, …): home/away are null and there's no score. Show those as
-// a "live channel" card — event title + Watch — instead of fake "Home/Away".
-function LiveMatchCard({ match }: { match: FeedMatch }) {
-  const canWatch = match.directSources.length > 0 || !!match.exactEmbedUrl;
-  const channelName = match.event || match.league || match.sport || 'Live channel';
-  if (!match.home && !match.away) {
-    return (
-      <Link
-        to={`/cinema?match=${encodeURIComponent(match.id)}`}
-        state={{ sportsMatch: { id: match.id, event: match.event, home: match.home, away: match.away, homeCrest: match.homeCrest, awayCrest: match.awayCrest, league: match.league, sport: match.sport, kickoff: match.kickoff, exactEmbedUrl: match.exactEmbedUrl } }}
-        className="group relative flex w-[260px] shrink-0 snap-start flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#111827] p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-amber-400/40 hover:shadow-xl hover:shadow-black/20"
-      >
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-red-500/10 via-transparent to-amber-500/10 opacity-0 transition-opacity group-hover:opacity-100" />
-        <div className="relative mb-3 flex items-center justify-between">
-          <span className="truncate text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400">{match.sport || 'Live'}</span>
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-red-500/15 px-2 py-0.5 text-[9px] font-extrabold uppercase text-red-400">
-            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-500" />Live
-          </span>
-        </div>
-        <div className="relative flex flex-1 flex-col items-center justify-center gap-2 py-2 text-center">
-          <Play className="h-10 w-10 text-red-400" />
-          <span className="line-clamp-2 text-sm font-extrabold text-white">{channelName}</span>
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">{match.league || match.sport || 'Live channel'}</span>
-        </div>
-        <div className="relative mt-3 flex items-center justify-between border-t border-white/[0.07] pt-3">
-          <span className="inline-flex items-center gap-1.5 text-[10px] text-slate-400"><Activity className="h-3 w-3" /> Match centre</span>
-          {canWatch ? <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-amber-400"><Play className="h-3.5 w-3.5" /> Watch</span>
-            : <span className="text-[11px] font-semibold text-slate-500">Follow</span>}
-        </div>
-      </Link>
-    );
-  }
-  return (
-    <Link
-      to={`/cinema?match=${encodeURIComponent(match.id)}`}
-      state={{ sportsMatch: { id: match.id, event: match.event, home: match.home, away: match.away, homeCrest: match.homeCrest, awayCrest: match.awayCrest, league: match.league, sport: match.sport, kickoff: match.kickoff, exactEmbedUrl: match.exactEmbedUrl } }}
-      className="group relative flex w-[260px] shrink-0 snap-start flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#111827] p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-amber-400/40 hover:shadow-xl hover:shadow-black/20"
-    >
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-red-500/10 via-transparent to-amber-500/10 opacity-0 transition-opacity group-hover:opacity-100" />
-      <div className="relative mb-3 flex items-center justify-between">
-        <span className="truncate text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400">{match.league || match.sport || 'Football'}</span>
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-red-500/15 px-2 py-0.5 text-[9px] font-extrabold uppercase text-red-400">
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-500" />{match.liveDetail || 'Live'}
-        </span>
-      </div>
-      <div className="relative flex items-center gap-3">
-        <div className="flex min-w-0 flex-1 flex-col items-center gap-1.5 text-center">
-          <CrestImage src={match.homeCrest} imgClassName="h-8 w-8 object-contain" iconClassName="h-7 w-7 text-slate-600" />
-          <span className="line-clamp-2 text-xs font-bold text-white">{match.home || match.event || 'Home'}</span>
-        </div>
-        <div className="min-w-[56px] text-center">
-          <span className="block font-mono text-2xl font-black tabular-nums text-white">{match.score || '—'}</span>
-          <span className="mt-0.5 block text-[9px] font-semibold uppercase tracking-wider text-slate-500">Score</span>
-        </div>
-        <div className="flex min-w-0 flex-1 flex-col items-center gap-1.5 text-center">
-          <CrestImage src={match.awayCrest} imgClassName="h-8 w-8 object-contain" iconClassName="h-7 w-7 text-slate-600" />
-          <span className="line-clamp-2 text-xs font-bold text-white">{match.away || 'Away'}</span>
-        </div>
-      </div>
-      <div className="relative mt-3 flex items-center justify-between border-t border-white/[0.07] pt-3">
-        <span className="inline-flex items-center gap-1.5 text-[10px] text-slate-400"><Activity className="h-3 w-3" /> Match centre</span>
-        {canWatch ? <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-amber-400"><Play className="h-3.5 w-3.5" /> Watch</span>
-          : <span className="text-[11px] font-semibold text-slate-500">Follow</span>}
-      </div>
-    </Link>
-  );
-}
-
-// ── Upcoming Fixture Card ──
-function UpcomingCard({ match }: { match: FeedMatch }) {
-  return (
-    <Link
-      to={`/cinema?match=${encodeURIComponent(match.id)}`}
-      state={{ sportsMatch: { id: match.id, event: match.event, home: match.home, away: match.away, homeCrest: match.homeCrest, awayCrest: match.awayCrest, league: match.league, sport: match.sport, kickoff: match.kickoff } }}
-      className="group flex flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-[#111827] p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-amber-400/30 hover:shadow-lg"
-    >
-      <div className="mb-2 flex items-center justify-between">
-        <span className="truncate text-[10px] font-bold uppercase tracking-[0.12em] text-slate-500">{match.league || match.sport || 'Football'}</span>
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-400/10 px-2 py-0.5 text-[9px] font-extrabold uppercase text-amber-300">{match.time || formatKickoff(match.kickoff)}</span>
-      </div>
-      <div className="flex items-center gap-2">
-        <div className="flex min-w-0 flex-1 flex-col items-center gap-1 text-center">
-          <CrestImage src={match.homeCrest} imgClassName="h-7 w-7 object-contain" iconClassName="h-6 w-6 text-slate-600" />
-          <span className="line-clamp-2 text-[11px] font-bold text-white">{match.home || match.event || 'Home'}</span>
-        </div>
-        <span className="min-w-[28px] text-center text-lg font-black text-slate-500">VS</span>
-        <div className="flex min-w-0 flex-1 flex-col items-center gap-1 text-center">
-          <CrestImage src={match.awayCrest} imgClassName="h-7 w-7 object-contain" iconClassName="h-6 w-6 text-slate-600" />
-          <span className="line-clamp-2 text-[11px] font-bold text-white">{match.away || 'Away'}</span>
-        </div>
-      </div>
-    </Link>
-  );
-}
 // ── League Table Card ──
 interface StandingRow {
   position: number; team: string; played: number; won: number;
@@ -310,6 +214,7 @@ function LeagueTableCard() {
 // ── Main Component ──
 export default function HomepageSportsHub() {
   const { weather, loading: weatherLoading } = useWeather();
+  const handoffMatch = useMatchHandoff();
   const [matches, setMatches] = useState<FeedMatch[]>(() => readSportsCache());
   const [loading, setLoading] = useState(() => readSportsCache().length === 0);
   const [refreshing, setRefreshing] = useState(false);
@@ -391,7 +296,11 @@ export default function HomepageSportsHub() {
                 Live Now ({liveMatches.length})
               </h3>
               <div className="flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2 scrollbar-hide">
-                {liveMatches.map(match => <LiveMatchCard key={match.id} match={match} />)}
+                {liveMatches.map(match => (
+                  <div key={match.id} className="w-[300px] shrink-0 snap-start">
+                    <MatchRow match={match} onWatch={handoffMatch} variant="compact" />
+                  </div>
+                ))}
               </div>
             </div>
           ) : upcomingMatches.length > 0 ? (
@@ -400,7 +309,11 @@ export default function HomepageSportsHub() {
                 <Clock className="mr-1.5 inline h-3 w-3 align-middle" /> Upcoming Fixtures
               </h3>
               <div className="flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2 scrollbar-hide">
-                {upcomingMatches.slice(0, 4).map(match => <UpcomingCard key={match.id} match={match} />)}
+                {upcomingMatches.slice(0, 4).map(match => (
+                  <div key={match.id} className="w-[300px] shrink-0 snap-start">
+                    <MatchRow match={match} onWatch={handoffMatch} variant="compact" />
+                  </div>
+                ))}
               </div>
             </div>
           ) : (
@@ -419,7 +332,9 @@ export default function HomepageSportsHub() {
             <Clock className="mr-1.5 inline h-3 w-3 align-middle" /> Upcoming Fixtures
           </h3>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {upcomingMatches.map(match => <UpcomingCard key={match.id} match={match} />)}
+            {upcomingMatches.map(match => (
+              <MatchRow key={match.id} match={match} onWatch={handoffMatch} variant="compact" />
+            ))}
           </div>
         </div>
       )}

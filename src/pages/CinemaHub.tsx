@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import Footer from "@/components/Footer";
 import { apiUrl, API_BASE_URL } from "@/lib/api-base";
 import { normalizeFeedMatches, type FeedMatch } from "@/lib/sportsMatchNormalize";
+import MatchRow from "@/components/MatchRow";
 import Header from "@/components/Header";
 import ReadProgressBar from "@/components/ReadProgressBar";
 import SEO from "@/components/SEO";
@@ -292,6 +293,54 @@ export default function CinemaHub() {
     // Clear the state so a refresh does not re-open the player.
     window.history.replaceState({}, '');
   }, [location.search, location.state, sportsMatches, activeSportsPlayer]);
+
+  // ── Sports tab row handlers ──
+  // Both the old bespoke cards and the new MatchRow rows fire these, so the
+  // exact-match player handoff and the highlights modal behave identically
+  // whichever layout renders the fixture.
+  const openSportsHighlights = useCallback((match: FeedMatch) => {
+    const d = [' vs ', ' VS ', ' - ', ' @ '];
+    let th = match.home || null, ta = match.away || null;
+    for (const x of d) {
+      if (!th && (match.event || '').includes(x)) {
+        const p = match.event.split(x);
+        th = p[0].trim(); ta = p[1].trim().replace(/\s*\(.*?\)\s*$/, '').trim();
+      }
+    }
+    setHighlightsMatch({
+      id: String(match.id || ''),
+      home: th || match.event || 'Home',
+      away: ta || '',
+      kickoff: match.kickoff ?? null,
+      competition: match.league || null,
+    });
+  }, []);
+
+  const openSportsPlayer = useCallback((match: FeedMatch) => {
+    const d = [' vs ', ' VS ', ' - ', ' @ '];
+    let th = match.home || null, ta = match.away || null;
+    for (const x of d) {
+      if (!th && (match.event || '').includes(x)) {
+        const p = match.event.split(x);
+        th = p[0].trim(); ta = p[1].trim().replace(/\s*\(.*?\)\s*$/, '').trim();
+      }
+    }
+    setActiveSportsPlayer({
+      channelId: match.streamId || match.id || 'superabbit',
+      title: match.event || 'Sports Match',
+      directSources: match.directSources,
+      home: th, away: ta,
+      homeCrest: match.homeCrest, awayCrest: match.awayCrest,
+      isLive: !!match.isLive,
+      sport: match.sport || null,
+      league: match.league || null,
+      liveConfidence: match.liveConfidence || null,
+      kickoff: match.kickoff ?? null,
+      streamId: match.streamId || null,
+      exactEmbedUrl: match.exactEmbedUrl || null,
+      venue: match.venue || null,
+    });
+  }, []);
 
   // ── Continue Watching (localStorage persistence) ──
   const [continueWatching, setContinueWatching] = useState<Array<{
@@ -894,166 +943,16 @@ export default function CinemaHub() {
                         <Trophy size={12} className="text-amber-500" />
                         {sportName}
                       </h4>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        {items.map((match, idx) => {
-                          const parseTeams = (event: string = '') => {
-                            if (!event) return { home: '', away: null };
-                            const delimiters = [' vs ', ' VS ', ' - ', ' @ '];
-                            for (const d of delimiters) {
-                              if (event.includes(d)) {
-                                const parts = event.split(d);
-                                return { home: parts[0].trim(), away: parts[1].trim() };
-                              }
-                            }
-                            return { home: event, away: null };
-                          };
-                          const { home, away } = parseTeams(match.event || '');
-
-                          return (
-                            <div
-                              key={idx}
-                              className="bg-zinc-950/60 backdrop-blur-md border border-white/10 hover:border-amber-500/40 rounded-2xl p-4 flex flex-col justify-between gap-3.5 transition-all hover:bg-zinc-900/45 group relative overflow-hidden shadow-[0_4px_16px_rgba(0,0,0,0.4)]"
-                            >
-                              {/* Upper banner row — status-aware pill */}
-                              <div className="flex items-center justify-between text-[9px] text-zinc-500 font-extrabold uppercase tracking-wider">
-                                {(() => {
-                                  const st = String(match.status || (match.isLive ? 'live' : 'scheduled')).toLowerCase();
-                                  const kt = match.kickoff ? new Date(match.kickoff) : null;
-                                  const timeStr = kt && !isNaN(kt.getTime())
-                                    ? kt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                                    : (match.time || '');
-                                  if (st === 'finished') return (
-                                    <span className="flex items-center gap-1 bg-zinc-800/60 text-zinc-400 px-2 py-0.5 rounded-full border border-zinc-700/40">
-                                      FT{match.score ? ` · ${match.score}` : ''}
-                                    </span>
-                                  );
-                                  if (st === 'live') return (
-                                    <span className="flex items-center gap-1 bg-red-950/40 text-red-400 px-2 py-0.5 rounded-full border border-red-900/20">
-                                      <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" />
-                                      {match.liveDetail || timeStr || 'LIVE'}
-                                    </span>
-                                  );
-                                  return (
-                                    <span className="flex items-center gap-1 bg-sky-950/40 text-sky-400 px-2 py-0.5 rounded-full border border-sky-900/20">
-                                      <Clock size={9} />
-                                      {timeStr || 'Upcoming'}
-                                    </span>
-                                  );
-                                })()}
-                                <span className="bg-white/5 text-zinc-400 px-2 py-0.5 rounded border border-white/5 font-extrabold">
-                                  {match.sport || 'Sports'}
-                                </span>
-                              </div>
-
-                              {/* Scoreboard body row */}
-                              <div className="flex-1 flex flex-col gap-2">
-                                {away ? (
-                                  <>
-                                    <div className="flex items-center gap-3">
-                                      <div className="w-5 h-5 rounded-full bg-amber-500/10 border border-amber-500/25 flex items-center justify-center text-[10px] font-black text-amber-500 select-none">
-                                        {home.substring(0, 1)}
-                                      </div>
-                                      <span className="text-zinc-200 font-bold text-xs sm:text-[13px] group-hover:text-white transition-colors truncate">{home}</span>
-                                    </div>
-                                    <div className="flex items-center gap-3">
-                                      <div className="w-5 h-5 rounded-full bg-amber-500/10 border border-amber-500/25 flex items-center justify-center text-[10px] font-black text-amber-500 select-none">
-                                        {away.substring(0, 1)}
-                                      </div>
-                                      <span className="text-zinc-200 font-bold text-xs sm:text-[13px] group-hover:text-white transition-colors truncate">{away}</span>
-                                    </div>
-                                    {/* Fixture-style metadata: stadium/arena */}
-                                    {match.venue ? (
-                                      <div className="flex items-center gap-1.5 text-[9px] text-zinc-500 font-bold -mt-0.5">
-                                        <MapPin size={9} className="text-zinc-600 shrink-0" />
-                                        <span className="truncate">{match.venue}</span>
-                                      </div>
-                                    ) : null}
-                                  </>
-                                ) : (
-                                  <div className="flex items-center gap-3">
-                                    <div className="w-5 h-5 rounded-full bg-amber-500/10 border border-amber-500/25 flex items-center justify-center text-[11px] font-bold text-amber-500">
-                                      ⚽
-                                    </div>
-                                    <span className="text-zinc-200 font-bold text-xs sm:text-[13px] group-hover:text-white transition-colors line-clamp-2 leading-snug">{match.event || 'Sports Match'}</span>
-                                  </div>
-                                )}
-                              </div>
-
-                              {/* Button action row */}
-                              <div className="flex items-center justify-between border-t border-white/5 pt-3 mt-1.5">
-                                <span className="text-[9px] text-zinc-600 font-bold uppercase tracking-wider">
-                                  {(() => {
-                                    const st = String(match.status || (match.isLive ? 'live' : 'scheduled')).toLowerCase();
-                                    if (st === 'finished') return <span className="text-zinc-500">● Match ended</span>;
-                                    if (match.directSources?.length) {
-                                      return match.liveConfidence?.exact
-                                        ? <span className="text-emerald-400">● ✓ Exact match feed</span>
-                                        : <span className="text-emerald-500">● Direct stream available</span>;
-                                    }
-                                    return (match.streamId || match.id ? 'External source' : 'Find stream');
-                                  })()}
-                                </span>
-                                {String(match.status || (match.isLive ? 'live' : 'scheduled')).toLowerCase() === 'finished' ? (
-                                  <button
-                                    onClick={() => {
-                                      const d = [' vs ', ' VS ', ' - ', ' @ '];
-                                      let th = match.home || null, ta = match.away || null;
-                                      for (const x of d) {
-                                        if (!th && (match.event || '').includes(x)) {
-                                          const p = match.event.split(x);
-                                          th = p[0].trim(); ta = p[1].trim().replace(/\s*\(.*?\)\s*$/, '').trim();
-                                        }
-                                      }
-                                      setHighlightsMatch({
-                                        id: String(match.id || ''),
-                                        home: th || match.event || 'Home',
-                                        away: ta || '',
-                                        kickoff: match.kickoff ?? null,
-                                        competition: match.league || null,
-                                      });
-                                    }}
-                                    className="px-4 py-1.5 bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-400 hover:to-emerald-500 text-black text-[11px] font-black rounded-lg flex items-center gap-1 transition-all active:scale-95 shadow-md shadow-emerald-500/15 border border-emerald-600"
-                                  >
-                                    <Clapperboard size={11} /> Highlights
-                                  </button>
-                                ) : (
-                                  <button
-                                    onClick={() => {
-                                      const d = [' vs ', ' VS ', ' - ', ' @ '];
-                                      let th = match.home || null, ta = match.away || null;
-                                      for (const x of d) {
-                                        if (!th && (match.event || '').includes(x)) {
-                                          const p = match.event.split(x);
-                                          th = p[0].trim(); ta = p[1].trim().replace(/\s*\(.*?\)\s*$/, '').trim();
-                                        }
-                                      }
-                                      setActiveSportsPlayer({
-                                        channelId: match.streamId || match.id || 'superabbit',
-                                        title: match.event || 'Sports Match',
-                                        directSources: match.directSources,
-                                        home: th,
-                                        away: ta,
-                                        homeCrest: match.homeCrest,
-                                        awayCrest: match.awayCrest,
-                                        isLive: !!match.isLive,
-                                        sport: match.sport || null,
-                                        league: match.league || null,
-                                        liveConfidence: match.liveConfidence || null,
-                                        kickoff: match.kickoff ?? null,
-                                        streamId: match.streamId || null,
-                                        exactEmbedUrl: match.exactEmbedUrl || null,
-                                        venue: match.venue || null,
-                                      });
-                                    }}
-                                    className="px-4 py-1.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-black text-[11px] font-black rounded-lg flex items-center gap-1 transition-all active:scale-95 shadow-md shadow-amber-500/15 border border-amber-600"
-                                  >
-                                    <Play size={10} className="fill-black" /> {match.directSources?.length ? 'Watch Now' : 'Find Stream'}
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })}
+                      <div className="space-y-3">
+                        {items.map((match, idx) => (
+                          <MatchRow
+                            key={idx}
+                            match={match}
+                            variant="default"
+                            onWatch={openSportsPlayer}
+                            onHighlights={openSportsHighlights}
+                          />
+                        ))}
                       </div>
                     </div>
                   ))}

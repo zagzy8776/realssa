@@ -8,6 +8,7 @@ import {
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import SEO from '@/components/SEO';
+import MatchRow from '@/components/MatchRow';
 import { useNavigate } from 'react-router-dom';
 
 type MatchFilter = 'all' | 'live' | 'upcoming' | 'results';
@@ -20,61 +21,6 @@ function formatKickoff(value: string, fallback: string) {
     weekday: 'short', day: 'numeric', month: 'short',
     hour: '2-digit', minute: '2-digit',
   });
-}
-
-function Team({ name, crest, align = 'left' }: { name: string; crest?: string; align?: 'left' | 'right' }) {
-  return (
-    <div className={`flex min-w-0 flex-1 items-center gap-3 ${align === 'right' ? 'flex-row-reverse text-right' : ''}`}>
-      <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-white/[0.06]">
-        {crest ? <img src={crest} alt="" loading="lazy" className="h-8 w-8 object-contain" onError={e => { e.currentTarget.style.display = 'none'; }} /> : <ShieldCheck className="h-5 w-5 text-slate-500" />}
-      </div>
-      <span className="truncate text-sm font-semibold text-white sm:text-base">{name || 'Team TBC'}</span>
-    </div>
-  );
-}
-
-function MatchCard({ match, onOpen, onWatch }: { match: FeedMatch; onOpen: (match: FeedMatch) => void; onWatch: (match: FeedMatch) => void }) {
-  const live = match.isLive;
-  const finished = match.status === 'finished';
-  const score = match.score && match.score !== 'vs' ? match.score : '—';
-  const canWatch = live && (match.directSources.length > 0 || !!match.exactEmbedUrl);
-  return (
-    <article role="button" tabIndex={0} onClick={() => onOpen(match)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") onOpen(match); }} className="group cursor-pointer overflow-hidden rounded-2xl border border-white/[0.09] bg-[#111827] transition duration-300 hover:-translate-y-0.5 hover:border-amber-400/40 hover:shadow-xl hover:shadow-black/20">
-      <div className="flex items-center justify-between gap-3 border-b border-white/[0.07] px-4 py-3">
-        <div className="min-w-0 truncate text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">{match.league || match.sport || 'Football'}</div>
-        {live ? (
-          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-red-500/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-red-300"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-400" /> Live {match.liveDetail || ''}</span>
-        ) : finished ? (
-          <span className="shrink-0 rounded-full bg-white/[0.06] px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Full time</span>
-        ) : (
-          <span className="shrink-0 rounded-full bg-amber-400/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-amber-200">Upcoming</span>
-        )}
-      </div>
-      <div className="px-4 py-5">
-        <div className="flex items-center gap-2 sm:gap-4">
-          <Team name={match.home} crest={match.homeCrest} />
-          <div className="min-w-[76px] text-center">
-            <div className={`font-mono text-2xl font-black tracking-tight tabular-nums sm:text-3xl ${live ? 'text-white' : 'text-slate-300'}`}>{live || finished ? score : 'VS'}</div>
-            {!live && !finished && <div className="mt-1 text-[10px] font-medium uppercase tracking-wider text-slate-500">{match.time || 'Kick-off'}</div>}
-          </div>
-          <Team name={match.away} crest={match.awayCrest} align="right" />
-        </div>
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] pt-3">
-          <div className="flex min-w-0 items-center gap-2 text-xs text-slate-400">
-            <Clock className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">{live ? (match.liveDetail || 'In progress') : finished ? 'Match completed' : formatKickoff(match.kickoff, match.time)}</span>
-          </div>
-          {canWatch ? (
-            <button type="button" onClick={(e) => { e.stopPropagation(); onWatch(match); }} className="inline-flex items-center gap-2 rounded-full bg-amber-400 px-4 py-2 text-xs font-extrabold text-slate-950 transition hover:bg-amber-300 active:scale-95"><PlayCircle className="h-4 w-4" /> Watch match</button>
-          ) : live ? (
-            <span className="text-[11px] text-slate-500">Live coverage · stream unavailable</span>
-          ) : (
-            <span className="text-[11px] font-semibold text-slate-500">{finished ? 'Match centre' : 'Fixture'}</span>
-          )}
-        </div>
-      </div>
-    </article>
-  );
 }
 
 export default function Sports() {
@@ -124,6 +70,22 @@ export default function Sports() {
       return matchesFilter && matchesSearch;
     }).sort((a, b) => Number(b.isLive) - Number(a.isLive));
   }, [matches, filter, search]);
+
+  // ── Google/FlashScore-style league grouping ──
+  // Consecutive runs of the same league are grouped under a sticky header so a
+  // big match day stays scannable. Only groups with 2+ matches get a header —
+  // a lone match would just add noise. `showLeagueHeader` is false for the
+  // first row of each group (the header already names the league).
+  const groupedMatches = useMemo(() => {
+    const groups: { league: string; matches: FeedMatch[] }[] = [];
+    for (const match of visibleMatches) {
+      const key = (match.league || match.sport || 'Football').trim();
+      const last = groups[groups.length - 1];
+      if (last && last.league === key) last.matches.push(match);
+      else groups.push({ league: key, matches: [match] });
+    }
+    return groups;
+  }, [visibleMatches]);
 
   const openMatch = (match: FeedMatch) => {
     navigate(`/sports/match/${encodeURIComponent(match.id)}`, {
@@ -187,9 +149,38 @@ export default function Sports() {
 
         <div className="mb-4 flex items-center justify-between gap-3"><h2 className="text-lg font-extrabold tracking-tight">{filter === 'live' ? 'Live matches' : filter === 'upcoming' ? 'Upcoming fixtures' : filter === 'results' ? 'Recent results' : 'Match centre'}</h2><span className="text-[11px] text-slate-500">{lastUpdated ? `Updated ${lastUpdated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'Connecting to live feed'}</span></div>
 
-        {loading ? <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{[1,2,3,4,5,6].map(i => <div key={i} className="h-48 animate-pulse rounded-2xl border border-white/5 bg-white/[0.04]" />)}</div> :
+        {loading ? <div className="space-y-3">{[1,2,3,4,5].map(i => <div key={i} className="h-28 animate-pulse rounded-2xl border border-white/5 bg-white/[0.04]" />)}</div> :
           error && matches.length === 0 ? <div className="rounded-2xl border border-red-400/20 bg-red-400/[0.06] p-6 text-sm text-red-200">{error}<button type="button" onClick={() => loadMatches(true)} className="ml-3 font-bold underline">Try again</button></div> :
-          visibleMatches.length ? <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{visibleMatches.map(match => <MatchCard key={match.id} match={match} onOpen={openMatch} onWatch={openWatch} />)}</div> :
+          visibleMatches.length ? (
+            // ── Google-style stacked row lineup ──
+            // One compact row per match, grouped under league headers when 2+
+            // matches share a competition. The row consumes the same FeedMatch
+            // and fires the same openMatch/openWatch handlers as the old cards.
+            <div className="space-y-6">
+              {groupedMatches.map((group, gi) => (
+                <div key={`${group.league}-${gi}`} className="space-y-3">
+                  {group.matches.length > 1 && (
+                    <div className="sticky top-0 z-10 -mx-1 flex items-center gap-2 bg-[#080d17]/95 px-1 py-1.5 text-[11px] font-black uppercase tracking-[0.16em] text-slate-400 backdrop-blur">
+                      <Trophy className="h-3.5 w-3.5 text-amber-400" />
+                      <span className="truncate">{group.league}</span>
+                      <span className="ml-auto shrink-0 rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] font-bold text-slate-400">{group.matches.length}</span>
+                    </div>
+                  )}
+                  <div className="space-y-3">
+                    {group.matches.map(match => (
+                      <MatchRow
+                        key={match.id}
+                        match={match}
+                        onOpen={openMatch}
+                        onWatch={openWatch}
+                        showLeagueHeader={false}
+                      />
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) :
           <div className="rounded-2xl border border-dashed border-white/10 bg-white/[0.025] px-6 py-14 text-center"><Trophy className="mx-auto h-8 w-8 text-slate-600" /><h3 className="mt-3 font-bold text-slate-200">No matches in this view</h3><p className="mt-1 text-sm text-slate-500">Try another filter or check back when fixtures are updated.</p></div>}
 
         <div className="mt-8 flex items-start gap-3 rounded-xl border border-white/[0.07] bg-white/[0.025] p-4 text-xs leading-5 text-slate-500"><Activity className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" /><p>Match information refreshes automatically. A Watch Match button appears only when the feed supplies a match-specific or direct playback source; we do not label a generic sports channel as the exact fixture.</p><ChevronRight className="mt-0.5 h-4 w-4 shrink-0" /></div>
