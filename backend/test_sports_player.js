@@ -27,6 +27,23 @@ https://feed.example.com/clip.mp4
 #EXTINF:-1 tvg-id="x" http-user-agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36" group-title="Sports",BeIN Sports 1
 https://feed.example.com/bein/index.m3u8`;
 
+function axiosGetForEventTest() {
+  // require lazily so dotenv/global test setup cannot affect this dependency
+  const axios = require('axios');
+  const original = axios.get;
+  axios.get = async () => ({
+    status: 200,
+    data: { sources: [
+      { live: true, url: 'https://strmfree.st/live-cdn/wrong/variant' },
+      { live: true, url: 'https://cdn.example/arsenal-vs-chelsea720p/index.m3u8' },
+    ] },
+  });
+  return { axios, original };
+}
+function restoreAxiosForEventTest(saved) {
+  if (saved?.axios) saved.axios.get = saved.original;
+}
+
 async function main() {
   console.log('\n═══ UNIT: team normalization & fuzzy matching ═══');
   check('normalizeTeam keeps team tokens (strips dots)', T.normalizeTeam('Manchester F.C.') === 'manchester f c', T.normalizeTeam('Manchester F.C.'));
@@ -75,6 +92,24 @@ async function main() {
   const ladderNoTeams = T.buildSourceLadder({ event: 'Some Event', league: 'NBA', sport: 'Basketball' }, bk);
   check('ladder works with no teams (broadcaster+generic tiers)', ladderNoTeams.length > 0, `${ladderNoTeams.length}`);
   check('ladder never empty even with no hints', T.buildSourceLadder({}, bk).length > 0);
+
+  console.log('\n═══ UNIT: event-level aggregation ═══');
+  const eventMatch = {
+    id: 'db:event', home: 'Arsenal', away: 'Chelsea', source: 'db',
+    exactEmbedUrl: 'https://rockyvideo.st/fetch/rocky.php?hd=1', eventEmbeds: [],
+  };
+  T.mergeEventEmbeds(eventMatch, {
+    source: 'strmfree', exactEmbedUrl: 'https://strmfree.st/embed/soccer/arsenal-vs-chelsea1080p',
+    eventEmbeds: [{ url: 'https://strmfree.st/embed/soccer/arsenal-vs-chelsea720p', label: 'StreamFree 720p' }],
+  });
+  check('all provider event mirrors survive a fixture merge', eventMatch.eventEmbeds.length === 3);
+  check('event mirror merge deduplicates URLs', new Set(eventMatch.eventEmbeds.map(e => e.url)).size === eventMatch.eventEmbeds.length);
+  const originalGet = axiosGetForEventTest();
+  const freeSources = await T.resolveStrmFreeStream('https://strmfree.st/embed/soccer/arsenal-vs-chelsea1080p');
+  restoreAxiosForEventTest(originalGet);
+  check('StreamFree event resolves direct HLS, not an iframe', freeSources.length > 0 && freeSources.every(s => /\.m3u8(?:\?|$)/i.test(s.url)));
+  check('StreamFree sources are explicitly event-locked', freeSources.every(s => s.sourceTier === 'event' && s.exact));
+  check('StreamFree uses the clicked event stream key', freeSources.every(s => s.url.includes('arsenal-vs-chelsea')));
   const gen = T.genericChannelSources(bk);
   check('genericChannelSources tags matchScore 1', gen.every(s => s.matchScore === 1));
   check('genericChannelSources respects limit', T.genericChannelSources(bk, 2).length === 2);
@@ -362,7 +397,7 @@ function liveDetectionPart() {
     /markChannelDead\(url\)/.test(probeSrc.slice(probeSrc.indexOf('async function probeSource'))));
   check('probe caps concurrency work per request', /PROBE_MAX_SOURCES\s*=\s*(\d+)/.test(probeSrc) && Number(RegExp.$1) <= 16, `cap=${RegExp.$1}`);
   check('probe uses a short timeout', /PROBE_TIMEOUT_MS\s*=\s*(\d+)/.test(probeSrc) && Number(RegExp.$1) <= 6000, `${RegExp.$1}ms`);
-  check('getMatchSources routes ladder through probe', /const directSources = await probeLadder\(/.test(probeSrc));
+  check('getMatchSources routes ladder through probe', /probeLadder\(\s*fallback\s*\)/.test(probeSrc));
 
   console.log('\n═══ REGRESSION: Asian broadcasters reach the ladder ═══');
   const asiaChannels = [
@@ -567,7 +602,7 @@ async function liveParts() {
   check('majority of playable (live+upcoming) feed carries directSources', playableWithDir.length >= Math.floor(playable.length * 0.8), `${playableWithDir.length}/${playable.length} playable (finished excluded → Highlights)`);
   check('directSources well-formed', withDir.slice(0, 5).every(m => m.directSources.every(s => /^https?:\/\/.+\.m3u8/.test(s.url) && s.label)), String(JSON.stringify(withDir[0]?.directSources?.[0] ?? null)).slice(0, 140));
   check('upcoming (non-live) matches also carry sources', withDir.some(m => !m.isLive), `${withDir.filter(m => !m.isLive).length} upcoming enriched`);
-  check('EVERY source in feed is tier-tagged (no undefined)', feed.matches.every(m => (m.directSources || []).every(s => ['team', 'broadcaster', 'generic'].includes(s.sourceTier))), JSON.stringify(feed.matches.find(m => (m.directSources || []).some(s => !s.sourceTier))?.event));
+  check('EVERY source in feed is tier-tagged (no undefined)', feed.matches.every(m => (m.directSources || []).every(s => ['event', 'team', 'broadcaster', 'generic'].includes(s.sourceTier))), JSON.stringify(feed.matches.find(m => (m.directSources || []).some(s => !s.sourceTier))?.event));
   check('no playable fixture is a dead end (finished get Highlights instead)', playable.every(m => m.directSources?.length > 0), `${playable.filter(m => !m.directSources?.length).length} playable without sources`);
   const liveOnes = feed.matches.filter(m => m.isLive);
   if (liveOnes.length) {

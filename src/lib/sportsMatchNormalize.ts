@@ -129,6 +129,9 @@ export interface FeedDirectSource {
   url: string;
   quality?: string;
   label?: string;
+  sourceTier?: 'event' | 'team' | 'broadcaster' | 'generic';
+  matchScore?: number;
+  exact?: boolean;
 }
 
 export type FeedConfidence = {
@@ -186,6 +189,10 @@ function normalizeDirectSources(raw: RawMatch): FeedDirectSource[] {
         url: String(firstValue(o.url, o.src, o.link, '') ?? ''),
         quality: o.quality ? String(o.quality) : undefined,
         label: o.label ? String(o.label) : undefined,
+        sourceTier: ['event', 'team', 'broadcaster', 'generic'].includes(String(o.sourceTier))
+          ? String(o.sourceTier) as FeedDirectSource['sourceTier'] : undefined,
+        matchScore: Number.isFinite(Number(o.matchScore)) ? Number(o.matchScore) : undefined,
+        exact: o.exact === true || o.sourceTier === 'event',
       };
     })
     .filter(s => /^https?:\/\//i.test(s.url));

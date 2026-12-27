@@ -31,8 +31,9 @@ export interface DirectSource {
   label?: string;
   // Which rung of the backend ladder this URL came from. Drives the honesty
   // badge: a channel named after a club is still a TV channel, not the match.
-  sourceTier?: 'team' | 'broadcaster' | 'generic';
+  sourceTier?: 'event' | 'team' | 'broadcaster' | 'generic';
   matchScore?: number;
+  exact?: boolean;
 }
 
 // Fixture-locked player from /api/sports/match-sources (`exactServers`).
@@ -350,6 +351,7 @@ export default function SportsPlayer({
   const [serverIdx, setServerIdx] = useState(0);
   const [status, setStatus] = useState<'loading' | 'playing' | 'error'>('loading');
   const [autoSwitched, setAutoSwitched] = useState(0);
+  const autoEmbedAttemptRef = useRef('');
   const [sourcesNote, setSourcesNote] = useState<string | null>(null);
   // Preflight state: true while we probe manifests, so the HLS engine does not
   // start on a source we already know is dead. `allSourcesDead` is the honest
@@ -624,11 +626,19 @@ export default function SportsPlayer({
         setAutoSwitched(p => p + 1);
         return;
       }
-      // Every direct source exhausted. DO NOT jump into a third-party iframe:
-      // that is the exact behaviour users complained about ("it takes us to
-      // the third party websites"). Stay in OUR player, say the feeds are down,
-      // and let the user explicitly choose Retry or External servers.
-      setSourcesNote('All direct feeds for this match are offline right now.');
+      // Every direct source exhausted. Open the event-specific mirror rather
+      // than leaving the viewer at a dead end. This is still the clicked event,
+      // unlike a generic provider homepage.
+      const exactIdx = serversRef.current.findIndex(s => isExactKey(s.key));
+      if (exactIdx >= 0 && autoEmbedAttemptRef.current !== String(channelId)) {
+        autoEmbedAttemptRef.current = String(channelId);
+        setServerIdx(exactIdx);
+        setMode('iframe');
+        setStatus('loading');
+        setSourcesNote('Direct event feeds are buffering — opened the event mirror automatically.');
+        return;
+      }
+      setSourcesNote('All direct feeds for this match are offline right now. Choose an event server above.');
       setAllSourcesDead(true);
       setStatus('error');
       setSrcIdx(0);
@@ -890,7 +900,7 @@ export default function SportsPlayer({
   // beIN news channel wearing a "THIS MATCH" label. Only the fixture-locked
   // embed may claim the fixture; a TV channel is always just a TV channel.
   const isExactTab = isExactKey(iframeServer?.key);
-  const activeTier: 'team' | 'broadcaster' | 'generic' | null = mode === 'native'
+  const activeTier: 'event' | 'team' | 'broadcaster' | 'generic' | null = mode === 'native'
     ? (activeSource?.sourceTier
       ?? (srcIdx === 0
         ? (confidenceLevel === 'match' ? 'team'
@@ -920,7 +930,13 @@ export default function SportsPlayer({
           tone: 'amber',
           title: 'Third-party page. Nothing here is verified to be this fixture.',
         })
-      : activeTier === 'team'
+      : activeTier === 'event'
+        ? {
+          text: '✓ This event · Direct',
+          tone: 'emerald',
+          title: `${activeLabel} is a stream published for ${title}, played directly inside RealSSA.`,
+        }
+        : activeTier === 'team'
         ? {
           text: 'Team channel',
           tone: 'emerald',
@@ -1088,7 +1104,7 @@ export default function SportsPlayer({
           A TV channel can air ANY event; saying so is the whole fix for the
           "I picked Parma and got tennis" complaint. When a fixture-locked
           player exists, it is one tap away instead of a hunt. */}
-      {!isCategory && mode === 'native' && activeTier !== 'team' && !!activeSource && (
+      {!isCategory && mode === 'native' && activeTier !== 'event' && activeTier !== 'team' && !!activeSource && (
         <div className="px-4 py-2 bg-emerald-950/30 border-b border-emerald-900/30 flex items-center gap-2 shrink-0">
           <Shield size={12} className="text-emerald-400 shrink-0" />
           <p className="text-[10px] text-emerald-100/90 font-bold leading-snug flex-1 min-w-0">
@@ -1099,7 +1115,12 @@ export default function SportsPlayer({
           </p>
           {exactServers.length > 0 && (
             <button
-              onClick={playExactFixture}
+              onClick={() => {
+                const idx = servers.findIndex(s => isExactKey(s.key));
+                if (idx >= 0) setServerIdx(idx);
+                setMode('iframe');
+                setStatus('loading');
+              }}
               className="px-3 py-1 bg-emerald-500 hover:bg-emerald-400 text-black text-[10px] font-black uppercase rounded-full shrink-0 active:scale-95 transition-all"
             >
               Watch exact fixture
@@ -1179,10 +1200,10 @@ export default function SportsPlayer({
                   <Shield size={16} className="text-emerald-400 shrink-0 mt-0.5" />
                   <div className="flex-1 min-w-0">
                     <p className="text-emerald-200 text-xs font-bold leading-snug">
-                      Fixture-locked player — this feed is bound to {title}
+                      Event-specific player — this feed is bound to {title}
                     </p>
                     <p className="text-emerald-300/70 text-[10px] mt-1 leading-snug">
-                      One embed per fixture: no channel roulette. If it says "starting soon", the match has not kicked off yet. Pop-ups and redirects are blocked here.
+                      One provider event per match: no channel roulette. If it says &quot;starting soon&quot;, the match has not kicked off yet. Pop-ups and redirects are blocked here.
                     </p>
                   </div>
                 </div>

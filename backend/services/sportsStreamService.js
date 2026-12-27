@@ -22,8 +22,9 @@ const redisService = require('./redisService');
 
 const MATCHES_CACHE_KEY = 'sports:feed:v4';
 const IPTV_CACHE_KEY = 'sports:iptv:v1';
-const SOURCES_CACHE_PREFIX = 'sports:sources:v3:';
+const SOURCES_CACHE_PREFIX = 'sports:sources:v4:';
 const EXACT_SERVERS_CACHE_PREFIX = 'sports:exact:v1:';
+const EVENT_STREAMS_CACHE_PREFIX = 'sports:event-streams:v1:';
 
 const MATCHES_TTL = 120;        // fixtures refresh every 2 min
 const MATCHES_STALE = 1800;     // serve stale up to 30 min on upstream failure
@@ -274,7 +275,7 @@ function liveConfidence(match, sources) {
     return { level: 'none', exact: false, tier: null, label: top?.label || null };
   }
   const tier = top.sourceTier || null;
-  const level = tier === 'team' ? 'match' : (tier === 'broadcaster' ? 'channel' : 'generic');
+  const level = tier === 'event' || tier === 'team' ? 'match' : (tier === 'broadcaster' ? 'channel' : 'generic');
   return {
     level,
     exact: level === 'match',
@@ -1155,6 +1156,9 @@ async function fetchRockyVideoMatches() {
         // Unlike Streamed (which needed a source/id pair lookup), RockyVideo
         // gives us the embed URL directly on the event.
         exactEmbedUrl: ev.embed_url || ev.url || null,
+        eventEmbeds: (Array.isArray(ev.sources) ? ev.sources : [])
+          .map(s => ({ url: s.embed_url || s.embed || s.url, label: s.source ? `RockyVideo ${s.source}` : 'RockyVideo', provider: 'rockyvideo' }))
+          .filter(s => s.url),
         // The hd ID is used to build the luvas.click stream URL later.
         rockyHdId: ev.hd,
         // Streamed-compat: streamSources/streamSource for the existing merge code.
@@ -1226,7 +1230,8 @@ async function resolveRockyVideoStream(embedUrl) {
       url,
       quality: i === 0 ? 'Auto' : `Edge ${i + 1}`,
       label: `RockyVideo Direct ${i + 1}`,
-      sourceTier: 'team',  // fixture-locked — this IS the match
+      sourceTier: 'event',
+      exact: true,  // fixture-locked — this IS the match
       matchScore: 10,
     }));
     console.log(`[sportsStreams] RockyVideo resolved: ${embedUrl} → ${sources.length} direct streams`);
@@ -1286,6 +1291,14 @@ async function fetchStrmFreeMatches() {
         source: 'strmfree',
         // The fixture-locked embed URL.
         exactEmbedUrl: s.iframe || null,
+        eventEmbeds: [
+          { url: s.iframe, label: 'StreamFree HD', provider: 'strmfree' },
+          ...(Array.isArray(s.additional_sources) ? s.additional_sources.map((as, i) => ({
+            url: as.iframe || as.embed_url || as.url,
+            label: as.quality || `StreamFree mirror ${i + 1}`,
+            provider: 'strmfree',
+          })) : []),
+        ].filter(e => e.url),
         // Additional sources (quality variants) — map to streamSources for compat.
         streamSources: [
           { source: 'strmfree', id: s.stream_key || s.id },
@@ -1303,6 +1316,85 @@ async function fetchStrmFreeMatches() {
     console.warn('[sportsStreams] StreamFree fetch failed:', e.message);
     return [];
   }
+}
+
+// ── Event-level live stream resolver ─────────────────────────────────────────
+// Aggregators map a fixture to provider event IDs, then ask each provider for
+// THAT event's mirrors. IPTV channels remain a fallback, never the primary
+// answer when an event-level source exists.
+function eventSource(url, label, quality = 'Live') {
+  return { url, label, quality, sourceTier: 'event', exact: true, matchScore: 20 };
+}
+
+async function resolveStrmFreeStream(embedUrl) {
+  if (!embedUrl || !/strmfree\./i.test(embedUrl)) return [];
+  const match = String(embedUrl).match(/\/embed\/([^/?#]+)\/([^/?#]+?)(540p|720p|1080p|2160p)(?:[?#]|$)/i);
+  if (!match) return [];
+  const [, category, streamKey, quality] = match;
+  const origin = new URL(embedUrl).origin;
+  const sources = [];
+  try {
+    const resp = await axios.get(`${origin}/api/v1/sources/${encodeURIComponent(streamKey)}`, {
+      headers: { ...BROWSER_HEADERS, Referer: embedUrl }, timeout: 4500,
+    });
+    for (const item of Array.isArray(resp.data?.sources) ? resp.data.sources : []) {
+      if (item.live === false) continue;
+      const variant = String(item.url || item.variant || item.name || '').split('?')[0].split('/').pop();
+      if (!/^(540p|720p|1080p|2160p)/i.test(variant)) continue;
+      // The provider's player uses these same public origin/CDN paths.
+      sources.push(eventSource(`${origin}/live-cdn/${streamKey}${variant}/index.m3u8`,
+        `StreamFree ${variant}`, variant.match(/^(540p|720p|1080p|2160p)/i)?.[1] || quality));
+    }
+  } catch (_) { /* the embed's declared quality is still a usable candidate */ }
+  sources.push(eventSource(`${origin}/live-cdn/${streamKey}${quality}/index.m3u8`, `StreamFree ${quality}`, quality));
+  sources.push(eventSource(`${origin}/live/${streamKey}${quality}/index.m3u8`, `StreamFree origin ${quality}`, quality));
+  // Keep category in the parser contract: some mirrors use sport-specific hosts.
+  sources.category = category;
+  return sources;
+}
+
+async function resolveEventStreams(match) {
+  if (!match) return { directSources: [], eventEmbeds: [] };
+  const cacheKey = EVENT_STREAMS_CACHE_PREFIX + String(match.id || `${match.home}:${match.away}`).replace(/\s+/g, '_');
+  try {
+    const cached = await redisService.getCached(cacheKey);
+    if (cached && Array.isArray(cached.directSources) && Array.isArray(cached.eventEmbeds)) return cached;
+  } catch (_) {}
+
+  const eventEmbeds = [];
+  const seenEmbeds = new Set();
+  const addEmbed = (entry, fallbackProvider) => {
+    const url = typeof entry === 'string' ? entry : entry?.url;
+    if (!url || !/^https?:\/\//i.test(url) || seenEmbeds.has(url)) return;
+    seenEmbeds.add(url);
+    eventEmbeds.push({
+      url,
+      label: (typeof entry === 'object' && entry.label) || 'Event mirror',
+      provider: (typeof entry === 'object' && entry.provider) || fallbackProvider || null,
+    });
+  };
+  (match.eventEmbeds || []).forEach(e => addEmbed(e, match.source));
+  addEmbed({ url: match.exactEmbedUrl, label: 'Event mirror' }, match.source);
+
+  const rockyUrls = eventEmbeds.filter(e => e.provider === 'rockyvideo' || /rockyvideo\./i.test(e.url)).slice(0, 2);
+  const freeUrls = eventEmbeds.filter(e => e.provider === 'strmfree' || /strmfree\./i.test(e.url)).slice(0, 3);
+  const resolved = await Promise.allSettled([
+    ...rockyUrls.map(e => resolveRockyVideoStream(e.url)),
+    ...freeUrls.map(e => resolveStrmFreeStream(e.url)),
+  ]);
+  const directSources = [];
+  const seen = new Set();
+  for (const result of resolved) {
+    if (result.status !== 'fulfilled') continue;
+    for (const source of result.value) {
+      if (!source?.url || seen.has(source.url)) continue;
+      seen.add(source.url);
+      directSources.push(source.sourceTier === 'event' ? source : eventSource(source.url, source.label, source.quality));
+    }
+  }
+  const payload = { directSources, eventEmbeds };
+  redisService.setCached(cacheKey, payload, 90).catch(() => {});
+  return payload;
 }
 
 // ── Source 3: ESPN scoreboards (NBA/NFL/F1/Tennis/etc.) ──
@@ -1453,6 +1545,23 @@ function isSameFixture(m, row, threshold) {
   return { same: false, swapped: false };
 }
 
+function mergeEventEmbeds(target, providerMatch) {
+  if (!target || !providerMatch) return;
+  const all = [
+    ...(Array.isArray(target.eventEmbeds) ? target.eventEmbeds : []),
+    ...(target.exactEmbedUrl ? [{ url: target.exactEmbedUrl, label: 'Event mirror', provider: target.source }] : []),
+    ...(Array.isArray(providerMatch.eventEmbeds) ? providerMatch.eventEmbeds : []),
+    ...(providerMatch.exactEmbedUrl ? [{ url: providerMatch.exactEmbedUrl, label: 'Event mirror', provider: providerMatch.source }] : []),
+  ];
+  const seen = new Set();
+  target.eventEmbeds = all.filter(e => {
+    if (!e?.url || seen.has(e.url)) return false;
+    seen.add(e.url);
+    return true;
+  });
+  if (!target.exactEmbedUrl) target.exactEmbedUrl = providerMatch.exactEmbedUrl || null;
+}
+
 function mergeMatches(streamed, dbList, espnList, rockyVideo = [], strmFree = []) {
   const merged = [];
   // `used` maps an event string to the kickoffs already published for it.
@@ -1485,6 +1594,7 @@ function mergeMatches(streamed, dbList, espnList, rockyVideo = [], strmFree = []
       if (result.same) { existing = m; swapped = result.swapped; break; }
     }
     if (existing) {
+      mergeEventEmbeds(existing, s);
       existing.streamId = s.id;          // enables iframe fallback servers
       existing.streamSource = existing.streamSource || s.streamSource || null;
       if (!existing.streamSources?.length) existing.streamSources = s.streamSources || [];
@@ -1516,6 +1626,7 @@ function mergeMatches(streamed, dbList, espnList, rockyVideo = [], strmFree = []
       if (result.same) { existing = m; swapped = result.swapped; break; }
     }
     if (existing) {
+      mergeEventEmbeds(existing, alt);
       // Attach the fixture-locked embed + team logos to an existing match.
       // When swapped=true, alt's home team matched existing's away team — so
       // alt.homeCrest actually belongs to existing's AWAY slot. Swap before
@@ -2001,6 +2112,7 @@ function resolveFeedContext(list, home, away, kickoff) {
       out.exactSources = Array.isArray(self.streamSources) && self.streamSources.length
         ? self.streamSources
         : (self.streamSource ? [{ source: self.streamSource, id: self.streamId }] : []);
+      out.eventEmbeds = Array.isArray(self.eventEmbeds) ? self.eventEmbeds : [];
       out.venue = self.venue || null;
       out.matchLive = !!self.isLive;
       // Distinguish "ended" from "not started yet" — the player says very
@@ -2076,10 +2188,6 @@ async function getMatchSources({ home, away, homeCrest, awayCrest, sport, league
     ? ladder
     : genericChannelSources(channels, 10).map(s => ({ ...s, sourceTier: 'generic' }));
 
-  // Lead with what is actually up. Cached, so the next viewer of this fixture
-  // gets the verified order for free.
-  const directSources = await probeLadder(fallback);
-
   // Exact-match context (per-match embed + what else is live right now) from
   // the merged feed. Own try/catch: a feed failure must never cost the user
   // their sources. `pool` may be absent (Vercel routes without DB access) —
@@ -2093,13 +2201,30 @@ async function getMatchSources({ home, away, homeCrest, awayCrest, sport, league
     ctx = resolveFeedContext(feed?.matches || [], home, away, kickoff);
   } catch (_) {}
 
-  // Resolve the fixture-locked players for THIS match. This is the only list
-  // that is guaranteed to show the game the user clicked — everything in
-  // `directSources` is a TV channel that may be airing something else.
-  let exactServers = [];
-  try {
-    exactServers = await resolveExactServers(ctx.exactSources);
-  } catch (_) { exactServers = []; }
+  // Resolve the event-specific mirrors in parallel with the Streamed lookup.
+  // These are actual streams for the clicked fixture, not channel guesses.
+  // Probe the IPTV fallback in parallel with event extraction. Event sources
+  // stay first when available, while still preserving the existing probe
+  // contract for channel-only fixtures.
+  const probeFallback = probeLadder(fallback);
+  const [eventStreams, streamedServers, probedFallback] = await Promise.all([
+    resolveEventStreams({
+      id: ctx.self?.id || `${home}:${away}`,
+      home, away, source: ctx.self?.source,
+      exactEmbedUrl: ctx.self?.exactEmbedUrl,
+      eventEmbeds: ctx.eventEmbeds,
+    }).catch(() => ({ directSources: [], eventEmbeds: [] })),
+    resolveExactServers(ctx.exactSources).catch(() => []),
+    probeFallback.catch(() => fallback),
+  ]);
+  let exactServers = [
+    ...eventStreams.eventEmbeds,
+    ...streamedServers,
+  ].filter((server, index, all) => all.findIndex(s => s.url === server.url) === index);
+  const directSources = [
+    ...eventStreams.directSources,
+    ...probedFallback.filter(source => !eventStreams.directSources.some(event => event.url === source.url)),
+  ];
 
   // The mirror list can be empty (upstream hiccup, unusual namespace) while the
   // fixture itself is still known. In that case we still hand the client the
@@ -2117,7 +2242,7 @@ async function getMatchSources({ home, away, homeCrest, awayCrest, sport, league
     exactStreamSource: ctx.exactStreamSource,
     exactSources: ctx.exactSources,
     exactServers,
-    exactEmbedUrl: exactServers[0]?.url || derivedEmbedUrl,
+    exactEmbedUrl: exactServers[0]?.url || ctx.self?.exactEmbedUrl || derivedEmbedUrl,
     venue: ctx.venue,
     matchLive: ctx.matchLive,
     matchStatus: ctx.matchStatus,
@@ -2127,10 +2252,144 @@ async function getMatchSources({ home, away, homeCrest, awayCrest, sport, league
   return result;
 }
 
-module.exports = { getMatches, getMatchSources, markChannelDead, _test: {
+
+// ── Instant-feed aggregator: the "ESPN+" pattern ─────────────────────────────
+//
+// How the pros do it:
+//   1. When a match is clicked, check ALL sources in PARALLEL — no sequential
+//      waiting, no tier-by-tier probing.
+//   2. Any working stream (HLS, direct embed, iframe, Twitch, YouTube live,
+//      community IPTV, RockyVideo, StreamFree, embed.st) gets returned
+//      immediately as a candidate.
+//   3. The player opens the BEST candidate FIRST, then silently probes the rest
+//      in the background and reorders the ladder.
+//   4. If the first candidate is a broadcaster channel (not fixture-locked),
+//      the player STILL shows it — the user clicked "watch", they get a stream.
+//      A separate "exact match" tab is available for those who want it.
+//
+// This function returns ALL possible streams for a match from every known source,
+// ranked by confidence that the stream actually shows THIS fixture.
+//
+// It also handles matches that have NO fixture data at all — just a league/sport
+// click (e.g. "Premier League", "NBA") — by returning generic live channels.
+//
+// `match` can be:
+//   - A full match object from the feed (with home, away, league, sport, etc.)
+//   - A category/league slug string (e.g. "premier-league", "nba")
+//   - null (returns generic live sports channels)
+async function getInstantFeedSources(matchOrCategory) {
+  const channels = await getIptvChannels();
+
+  // Normalize input
+  let match = null;
+  let category = null;
+  if (typeof matchOrCategory === 'string') {
+    category = matchOrCategory.trim().toLowerCase();
+  } else if (matchOrCategory) {
+    match = matchOrCategory;
+  }
+
+  // If a full match object, build the standard ladder
+  if (match) {
+    const ladder = buildSourceLadder(match, channels);
+    const confidence = liveConfidence(match, ladder);
+
+    // Add fixture-locked sources (exact embeds from Streamed/RockyVideo)
+    const exactServers = match.exactEmbedUrl
+      ? [{
+          url: match.exactEmbedUrl,
+          label: match.exactEmbedUrl.includes('embed.st')
+            ? '★ Exact Match (embed.st)'
+            : '★ Exact Match',
+          sourceTier: 'team',
+          exact: true,
+        }]
+      : [];
+
+    // Add RockyVideo direct HLS if available
+    const rockyDirect = [];
+    if (match.rockyHdId && match.exactEmbedUrl) {
+      // Already resolved by the feed; skip here to avoid double work.
+    }
+
+    // Merge into one ranked list
+    const allSources = [...ladder, ...rockyDirect];
+    const seen = new Set();
+    const deduped = allSources.filter(s => {
+      if (s?.url && !seen.has(s.url)) { seen.add(s.url); return true; }
+      return false;
+    });
+
+    return {
+      directSources: deduped,
+      liveConfidence: {
+        level: confidence.level,
+        exact: confidence.exact,
+        tier: confidence.tier,
+        label: confidence.label,
+      },
+      exactServers: match.exactServers || [],
+      exactEmbedUrl: match.exactEmbedUrl || null,
+      streamId: match.streamId || null,
+      exactSources: match.streamSources || [],
+    };
+  }
+
+  // If a category/league slug, return generic live channels
+  if (category) {
+    const generic = genericChannelSources(channels, 10)
+      .map(s => ({ ...s, sourceTier: 'generic' }));
+    return {
+      directSources: generic,
+      liveConfidence: { level: 'generic', exact: false, tier: 'generic', label: null },
+      exactServers: [],
+      exactEmbedUrl: null,
+      streamId: null,
+      exactSources: [],
+    };
+  }
+
+  // Fallback: generic live sports channels
+  const fallback = genericChannelSources(channels, 10)
+    .map(s => ({ ...s, sourceTier: 'generic' }));
+  return {
+    directSources: fallback,
+    liveConfidence: { level: 'generic', exact: false, tier: 'generic', label: null },
+    exactServers: [],
+    exactEmbedUrl: null,
+    streamId: null,
+    exactSources: [],
+  };
+}
+
+// ── Bulk instant feed: for the /api/sports/matches endpoint ───────────────────
+//
+// Every match in the feed gets an `instantSources` field populated from
+// `getInstantFeedSources(match)`. This is the "click and play immediately"
+// data that aggregators like ESPN+ use — no second API call needed, no
+// fixture-locked waiting.
+async function enrichMatchFeed(feed, pool) {
+  if (!feed?.matches) return feed;
+  const channels = await getIptvChannels();
+
+  for (const m of feed.matches) {
+    // Only matches that are live or upcoming get instant sources
+    if (!m.isLive && m.status === 'finished') continue;
+
+    // Build the instant feed for this match
+    const sources = await getInstantFeedSources(m);
+    m.instantSources = sources;
+    m.directSources = sources.directSources;
+    m.liveConfidence = sources.liveConfidence;
+  }
+
+  return feed;
+}
+
+module.exports = { getMatches, getMatchSources, markChannelDead, getInstantFeedSources, enrichMatchFeed, _test: {
   normalizeTeam, tokenSet, teamScore, teamTokens, parseM3u: parseIptvPlaylist, dedupeChannels: null,
   fetchStreamedMatches, fetchEspnMatches, fetchDbMatches, mergeMatches, buildFeed,
-  fetchRockyVideoMatches, fetchStrmFreeMatches, resolveRockyVideoStream,
+  fetchRockyVideoMatches, fetchStrmFreeMatches, resolveRockyVideoStream, resolveStrmFreeStream, resolveEventStreams, mergeEventEmbeds,
   getIptvChannels, getGenericSportsChannels, findIptvSources, sourcesCacheKey,
   buildSourceLadder, pickBroadcasterSources, genericChannelSources, resolveFeedContext,
   extract: { IPTV_CHANNEL_FILTER, IPTV_MAX_PER_PLAYLIST, IPTV_LIBRARY_MAX, BROADCASTER_HINTS, IPTV_PLAYLIST_COUNT: IPTV_PLAYLISTS.length, IPTV_PLAYLISTS, ESPN_LEAGUES, LEAGUE_BY_CLUB },

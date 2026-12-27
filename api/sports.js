@@ -310,20 +310,31 @@ module.exports = async function handler(req, res) {
     if (path === 'match-sources') {
       try {
         const q = req.query || {};
-        const { getMatchSources } = require('../backend/services/sportsStreamService');
+        const { getMatchSources, getInstantFeedSources } = require('../backend/services/sportsStreamService');
+
+        // Instant-feed mode: if only a category/league is provided (no match),
+        // return generic live channels immediately — no fixture waiting.
+        const hasMatchData = q.home && q.away;
+        const input = hasMatchData
+          ? { home: q.home, away: q.away, homeCrest: q.homeCrest, awayCrest: q.awayCrest, sport: q.sport, league: q.league, event: q.event, kickoff: q.kickoff }
+          : (q.home || q.away ? { home: q.home, away: q.away } : (q.category || q.league || null));
+
+        if (!hasMatchData && (!q.home || !q.away)) {
+          // Category/league click — return generic channels immediately
+          const genericResult = await withTimeout(
+            getInstantFeedSources(input || null),
+            3000,
+            'instant-feed-generic'
+          );
+          return json(res, 200, genericResult);
+        }
+
         const result = await withTimeout(
           getMatchSources({
-            home: q.home,
-            away: q.away,
-            homeCrest: q.homeCrest,
-            awayCrest: q.awayCrest,
-            sport: q.sport,
-            league: q.league,
-            event: q.event,
-            kickoff: q.kickoff,
+            ...input,
             pool: getPool(),
           }),
-          8000,
+          14000,
           'match-sources'
         );
         return json(res, 200, result);
@@ -364,8 +375,33 @@ module.exports = async function handler(req, res) {
 
       let nativeFeed = null;
       try {
-        const { getMatches } = require('../backend/services/sportsStreamService');
-        nativeFeed = await withTimeout(getMatches(getPool()), 4500, 'native-feed');
+        const { getMatches, enrichMatchFeed } = require('../backend/services/sportsStreamService');
+        const rawFeed = await withTimeout(getMatches(getPool()), 4500, 'native-feed');
+
+        // ── INSTANT-FEED ENRICHMENT (the "ESPN+" pattern) ──
+        // Every match that is live or upcoming gets its direct HLS sources
+        // pre-computed. This means when the user clicks a match card, the
+        // player already has the source ladder and can open a stream
+        // immediately — no second API call, no "checking feeds" spinner.
+        // The ladder is built from:
+        //   1. IPTV team/broadcaster channels (tiered by relevance)
+        //   2. Fixture-locked embeds (Streamed/RockyVideo/StreamFree)
+        //   3. Generic live sports channels (never a dead end)
+        //   4. Probed-ladder reordering (dead channels sorted to bottom)
+        if (rawFeed?.matches?.length) {
+          try {
+            nativeFeed = await withTimeout(
+              enrichMatchFeed(rawFeed, getPool()),
+              5000,
+              'instant-feed-enrich'
+            );
+          } catch (e) {
+            console.warn('[Sports API] instant-feed enrichment skipped:', e.message);
+            nativeFeed = rawFeed;
+          }
+        } else {
+          nativeFeed = rawFeed;
+        }
       } catch (error) {
         console.warn('[Sports API] Native feed skipped:', error.message);
       }

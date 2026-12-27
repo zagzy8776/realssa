@@ -103,6 +103,8 @@ describe('normalizeFeedMatches — rich native feed', () => {
       url: 'https://distribution.sportitalialive.it/sportitalia/sisolocalcio_abr/playlist.m3u8',
       label: 'Sportitalia Solocalcio (1080p)',
       quality: 'Auto',
+      sourceTier: 'team',
+      matchScore: 7,
     });
     expect(matches[0].liveConfidence).toMatchObject({ level: 'match', exact: true });
   });
