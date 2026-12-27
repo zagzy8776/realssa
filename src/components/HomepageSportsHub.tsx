@@ -279,6 +279,11 @@ export default function HomepageSportsHub() {
   const liveMatches = matches
     .filter(m => m.isLive)
     .sort((a, b) => {
+      // Prefer matches that actually carry team crests (logos) — the crest-less
+      // strmfree flood used to push the logo-bearing fixtures out of the top.
+      const aCrest = (a.homeCrest || a.awayCrest) ? 1 : 0;
+      const bCrest = (b.homeCrest || b.awayCrest) ? 1 : 0;
+      if (bCrest !== aCrest) return bCrest - aCrest;
       // Prefer matches with actual scores over channels
       const aScore = a.score && a.score !== 'vs' ? 1 : 0;
       const bScore = b.score && b.score !== 'vs' ? 1 : 0;

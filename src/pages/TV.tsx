@@ -220,6 +220,49 @@ export default function TV() {
     return ladder;
   }, [isHlsUrl, isEmbedUrl, proxyStreamUrl]);
 
+  // The internet-crawled feed's own ladder is often dead (unsigned strmfree
+  // links 403, omxx hosts 502). The match-sources endpoint carries the real
+  // broadcaster channel ladder (ESPN/beIN/Sky mirrors) which is verified
+  // alive — merge it behind the feed ladder so HlsPlayer can cascade to a
+  // channel that actually answers instead of dying on "Playback Error".
+  const enrichLadderFromMatchSources = useCallback(
+    async (meta: { home?: string; away?: string; sport?: string; league?: string; event?: string }, existing: string[]) => {
+      const home = (meta.home || '').trim();
+      const away = (meta.away || '').trim();
+      if (!home && !away && !meta.event) return;
+      try {
+        const params = new URLSearchParams();
+        if (home) params.set('home', home);
+        if (away) params.set('away', away);
+        if (meta.sport) params.set('sport', meta.sport);
+        if (meta.league) params.set('league', meta.league);
+        if (meta.event) params.set('event', meta.event);
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 4000);
+        const res = await fetch(apiUrl(`/api/sports/match-sources?${params.toString()}`), {
+          headers: { Accept: 'application/json' },
+          signal: controller.signal,
+        });
+        window.clearTimeout(timer);
+        if (!res.ok) return;
+        const data = await res.json();
+        const list: Array<{ url?: string }> = Array.isArray(data?.directSources) ? data.directSources : [];
+        const extra = buildHlsLadder(list.map(s => ({ url: String(s.url || '') })).filter(s => s.url));
+        const seen = new Set(existing);
+        const fresh = extra.filter(u => !seen.has(u));
+        if (fresh.length) {
+          setFallbackSrcs(prev => {
+            const merged = [...prev];
+            for (const u of fresh) if (!merged.includes(u)) merged.push(u);
+            return merged;
+          });
+        }
+      } catch { /* match-sources is optional — the feed ladder still plays */ }
+    },
+    [buildHlsLadder],
+  );
+
+
   // ── playTvMatch — the TV "What's On Now" click handler ──
   // EXACT-MATCH GUARANTEE (F1): every row must do SOMETHING on click, even
   // with zero direct sources. Priority order:
@@ -266,6 +309,15 @@ export default function TV() {
             setSelectedStream(prev => prev ? { ...prev, stream_url: poolUrl } : prev);
           }
         });
+        // Append the alive broadcaster ladder from match-sources behind the
+        // feed ladder so a dead lead source cascades to a working channel.
+        void enrichLadderFromMatchSources({
+          home: match.home || undefined,
+          away: match.away || undefined,
+          sport: match.sport,
+          league: match.league,
+          event: match.event,
+        }, ladder);
       }
       return;
     }
@@ -288,7 +340,7 @@ export default function TV() {
       stream_url: '', stream_type: 'hls', quality: 'Pending', language: 'English',
     });
     setSelectedChannel(null); setIsPlaying(true); wakeControls();
-  }, [streams, wakeControls, buildHlsLadder, isEmbedUrl, proxyStreamUrl]);
+  }, [streams, wakeControls, buildHlsLadder, isEmbedUrl, proxyStreamUrl, enrichLadderFromMatchSources]);
 
   const loadStreams = useCallback(async () => {
     setLoading(true);
@@ -345,7 +397,15 @@ export default function TV() {
         // Auto-play the top live match once, on first healthy load, unless the
         // user already picked something. playTvMatch prefers a streamable .m3u8.
         if (!autoPlayedRef.current && !selectedStream && !selectedChannel?.embedUrl) {
-          const top = matches.find(m => m.isLive) || matches[0];
+          // Prefer a live fixture that actually carries crests + sources (the
+          // crest-less strmfree rows are usually dead links) so the first frame
+          // is a match that plays and looks right.
+          const liveList = matches.filter(m => m.isLive);
+          const score = (m: TvLiveMatch) =>
+            ((m.homeCrest || m.awayCrest) ? 4 : 0)
+            + ((m.directSources || []).some(s => s?.url && /\.m3u8/i.test(s.url)) ? 2 : 0)
+            + ((m.home && m.away) ? 1 : 0);
+          const top = liveList.sort((a, b) => score(b) - score(a))[0] || matches[0];
           if (top) { autoPlayedRef.current = true; playTvMatch(top); }
         }
       } else if (!healthy) {
@@ -421,12 +481,21 @@ export default function TV() {
               setSelectedStream(prev => prev ? { ...prev, stream_url: poolUrl } : prev);
             }
           });
+          // Append the alive broadcaster ladder (match-sources) behind the
+          // feed ladder — a dead lead source cascades to a working channel.
+          void enrichLadderFromMatchSources({
+            home: home || undefined,
+            away: away || undefined,
+            sport: (handoff.sport as string) || undefined,
+            league: (handoff.league as string) || undefined,
+            event: (handoff.event as string) || undefined,
+          }, ladder);
         }
         window.history.replaceState({}, '', '/tv');
         return;
       }
     }
-  }, [location.search, location.state, liveFeed, selectedStream, playTvMatch, buildHlsLadder, isEmbedUrl, proxyStreamUrl]);
+  }, [location.search, location.state, liveFeed, selectedStream, playTvMatch, buildHlsLadder, isEmbedUrl, proxyStreamUrl, enrichLadderFromMatchSources]);
 
   const activate = useCallback((index: number) => {
     const item = items[index];

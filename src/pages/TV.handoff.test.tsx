@@ -102,4 +102,39 @@ describe('TV live-match handoff (homepage click)', () => {
     expect(player!.getAttribute('data-fallbacks')).toContain('USA_ESPN2');
     unmount();
   });
+
+  it('enriches the ladder with alive broadcaster channels from /api/sports/match-sources', async () => {
+    // The feed ladder's lead source is dead in production (unsigned strmfree →
+    // 403, omxx → 502). match-sources returns the verified broadcaster ladder;
+    // TV must append it so HlsPlayer can cascade to a channel that answers.
+    global.fetch = vi.fn().mockImplementation((url: string) => {
+      const u = String(url);
+      if (u.includes('/api/tv/live-sports-feed')) {
+        return Promise.resolve({ ok: true, json: async () => feed });
+      }
+      if (u.includes('/api/sports/match-sources')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            directSources: [
+              { url: 'http://23.237.104.27:8080/USA_ESPN2/index.m3u8', label: 'ESPN 2' },
+              { url: 'https://d3b6q2ou5kp8ke.cloudfront.net/ESPNTheOcho.m3u8', label: 'ESPN8' },
+            ],
+          }),
+        });
+      }
+      if (u.includes('/api/proxy/pool')) {
+        return Promise.resolve({ ok: false, status: 500, json: async () => ({ success: false }) });
+      }
+      return Promise.resolve({ ok: true, json: async () => [] });
+    }) as unknown as typeof fetch;
+
+    const { unmount } = renderTV();
+    await new Promise(r => setTimeout(r, 80));
+
+    const player = screen.queryByTestId('hls-player');
+    expect(player).not.toBeNull();
+    expect(player!.getAttribute('data-fallbacks')).toContain('ESPNTheOcho');
+    unmount();
+  });
 });

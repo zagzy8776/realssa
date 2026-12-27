@@ -337,13 +337,22 @@ async function buildLiveSportsFeed(options = {}) {
   // kickoff first), then today's results (newest first). This is the
   // "today's matches rendered, consistently all day" guarantee — the same
   // ranking the Sports page and CinemaHub use, so every surface agrees.
+  //
+  // Crest bonus: the strmfree crawler emits events with NO team crests. They
+  // used to outrank fixtures that carry real crests (more sources = higher
+  // score), which crowded the crest-less rows to the top and made the team
+  // logos "disappear" from the homepage/TV. Prefer matches that have crests.
+  const matchScore = (m) =>
+    m.directSources.length * 10
+    + (m.liveConfidence?.exact ? 5 : 0)
+    + ((m.homeCrest || m.awayCrest) ? 6 : 0);
   const ranked = matched.sort((a,b) => {
     const rank = (m) => m.status === 'live' ? 0 : m.status === 'finished' ? 2 : 1;
     const ra = rank(a), rb = rank(b);
     if (ra !== rb) return ra - rb;
     if (ra === 1) return (Date.parse(a.kickoff||0)||0) - (Date.parse(b.kickoff||0)||0);
     if (ra === 2) return (Date.parse(b.kickoff||0)||0) - (Date.parse(a.kickoff||0)||0);
-    return (b.directSources.length*10+(b.liveConfidence?.exact?5:0))-(a.directSources.length*10+(a.liveConfidence?.exact?5:0));
+    return matchScore(b) - matchScore(a);
   });
 
   const feed = signFeed({

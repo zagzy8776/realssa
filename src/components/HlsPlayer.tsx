@@ -24,6 +24,11 @@ export function HlsPlayer({ src, autoPlay = true, controls = true, className = "
   const [activeSrc, setActiveSrc] = useState(src);
   const fallbackIdx = useRef(0);
   const hlsRef = useRef<Hls | null>(null);
+  // The failover ladder can be ENRICHED after playback started (e.g. the TV
+  // page appends the match-sources channel ladder once it arrives). Read it
+  // through a ref so an updated ladder never restarts the running HLS session.
+  const fallbackSrcsRef = useRef<string[]>(fallbackSrcs);
+  fallbackSrcsRef.current = fallbackSrcs;
 
   // Reset the failover chain whenever the parent hands us a fresh src.
   useEffect(() => {
@@ -34,8 +39,9 @@ export function HlsPlayer({ src, autoPlay = true, controls = true, className = "
 
   // Advance to the next fallback candidate; returns false when exhausted.
   const advanceFallback = (): boolean => {
-    if (fallbackIdx.current < fallbackSrcs.length) {
-      const next = fallbackSrcs[fallbackIdx.current++];
+    const chain = fallbackSrcsRef.current || [];
+    if (fallbackIdx.current < chain.length) {
+      const next = chain[fallbackIdx.current++];
       onFallbackUsed?.(next);
       setActiveSrc(next);
       setStreamError(null);
@@ -111,7 +117,7 @@ export function HlsPlayer({ src, autoPlay = true, controls = true, className = "
       }
       if (hlsRef.current === hls) hlsRef.current = null;
     };
-  }, [activeSrc, autoPlay, fallbackSrcs, streamError]);
+  }, [activeSrc, autoPlay, streamError]);
 
   if (streamError) {
     return (
