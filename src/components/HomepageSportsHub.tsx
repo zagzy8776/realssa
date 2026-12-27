@@ -304,7 +304,8 @@ export default function HomepageSportsHub() {
     .sort((a, b) => new Date(a.kickoff).getTime() - new Date(b.kickoff).getTime())
     .slice(0, 9);
 
-  if (!loading && !weather && liveMatches.length === 0 && upcomingMatches.length === 0) return null;
+  // Always render the Sports & Weather section so weather and empty states
+  // are visible even when the match feed is down or weather is pending.
 
   return (
     <section aria-label="Sports & Weather" className="mx-auto my-5 max-w-screen-xl px-3 sm:px-4">

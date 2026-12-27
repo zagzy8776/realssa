@@ -1433,15 +1433,24 @@ function kickoffsCompatible(a, b) {
 //     kickoffs must not contradict each other
 //   - reversed orientation: clubs must match crosswise AND both kickoffs must
 //     be known and within 6h — two legs of the same tie are never merged
+// Returns { same, swapped }:
+//   same    — row describes the same fixture as m (teams + kickoff agree)
+//   swapped — true when teams matched in REVERSED order (m.home≈row.away,
+//             m.away≈row.home). Callers MUST swap home/away data (crests,
+//             scores) before copying them onto the other row.
 function isSameFixture(m, row, threshold) {
-  if (!m?.home || !m?.away || !row?.home || !row?.away) return false;
+  if (!m?.home || !m?.away || !row?.home || !row?.away) return { same: false, swapped: false };
+  // Same orientation: m.home≈row.home AND m.away≈row.away
   if (teamScore(m.home, row.home) >= threshold && teamScore(m.away, row.away) >= threshold) {
-    return kickoffsCompatible(m.kickoff, row.kickoff);
+    if (!kickoffsCompatible(m.kickoff, row.kickoff)) return { same: false, swapped: false };
+    return { same: true, swapped: false };
   }
+  // Reversed orientation: m.home≈row.away AND m.away≈row.home (teams in opposite order)
   if (teamScore(m.home, row.away) >= threshold && teamScore(m.away, row.home) >= threshold) {
-    return kickoffGapMs(m.kickoff, row.kickoff) <= SAME_FIXTURE_MAX_KICKOFF_GAP_MS;
+    if (kickoffGapMs(m.kickoff, row.kickoff) > SAME_FIXTURE_MAX_KICKOFF_GAP_MS) return { same: false, swapped: false };
+    return { same: true, swapped: true };
   }
-  return false;
+  return { same: false, swapped: false };
 }
 
 function mergeMatches(streamed, dbList, espnList, rockyVideo = [], strmFree = []) {
@@ -1468,13 +1477,20 @@ function mergeMatches(streamed, dbList, espnList, rockyVideo = [], strmFree = []
   // Streamed: attach embed IDs to DB matches; add extra sports
   for (const s of streamed) {
     const key = s.event.toLowerCase();
-    const existing = merged.find(m => isSameFixture(m, s, 7));
+    // Find an existing DB match that describes this fixture; note swap status.
+    let existing = undefined;
+    let swapped = false;
+    for (const m of merged) {
+      const result = isSameFixture(m, s, 7);
+      if (result.same) { existing = m; swapped = result.swapped; break; }
+    }
     if (existing) {
       existing.streamId = s.id;          // enables iframe fallback servers
       existing.streamSource = existing.streamSource || s.streamSource || null;
       if (!existing.streamSources?.length) existing.streamSources = s.streamSources || [];
       existing.sport = existing.sport || s.sport;
-      // Streamed fixtures carry a pre-built exactEmbedUrl (embed.st/embed/...).
+      // Note: crests are not overwritten here since Streamed's rich payload
+      // already carries homeCrest/awayCrest in the correct orientation.
       if (!existing.exactEmbedUrl && s.exactEmbedUrl) existing.exactEmbedUrl = s.exactEmbedUrl;
       continue;
     }
@@ -1491,12 +1507,28 @@ function mergeMatches(streamed, dbList, espnList, rockyVideo = [], strmFree = []
   // or add as a new fixture if nothing matches.
   for (const alt of [...(rockyVideo || []), ...(strmFree || [])]) {
     const key = alt.event.toLowerCase();
-    const existing = merged.find(m => isSameFixture(m, alt, 7));
+    // Find an existing match that describes this fixture; note whether teams matched
+    // in reversed order (swapped=true means alt's home/away matched m's away/home).
+    let existing = undefined;
+    let swapped = false;
+    for (const m of merged) {
+      const result = isSameFixture(m, alt, 7);
+      if (result.same) { existing = m; swapped = result.swapped; break; }
+    }
     if (existing) {
       // Attach the fixture-locked embed + team logos to an existing match.
+      // When swapped=true, alt's home team matched existing's away team — so
+      // alt.homeCrest actually belongs to existing's AWAY slot. Swap before
+      // assigning (fixes "Chelsea showing opponent's logo" bug).
       if (!existing.exactEmbedUrl && alt.exactEmbedUrl) existing.exactEmbedUrl = alt.exactEmbedUrl;
-      if (!existing.homeCrest && alt.homeCrest) existing.homeCrest = alt.homeCrest;
-      if (!existing.awayCrest && alt.awayCrest) existing.awayCrest = alt.awayCrest;
+      if (swapped) {
+        // alt's home crest belongs to existing's away team (and vice versa)
+        if (!existing.awayCrest && alt.homeCrest) existing.awayCrest = alt.homeCrest;
+        if (!existing.homeCrest && alt.awayCrest) existing.homeCrest = alt.awayCrest;
+      } else {
+        if (!existing.homeCrest && alt.homeCrest) existing.homeCrest = alt.homeCrest;
+        if (!existing.awayCrest && alt.awayCrest) existing.awayCrest = alt.awayCrest;
+      }
       if (!existing.streamSources?.length && alt.streamSources?.length) existing.streamSources = alt.streamSources;
       existing.sport = existing.sport || alt.sport;
       continue;
@@ -1508,10 +1540,22 @@ function mergeMatches(streamed, dbList, espnList, rockyVideo = [], strmFree = []
 
   // ESPN: fill gaps (US sports) + attach logos to matches missing them
   for (const e of espnList) {
-    const existing = merged.find(m => isSameFixture(m, e, 8));
+    // Find existing match; detect reversed team order (swapped=true).
+    let existing = undefined;
+    let swapped = false;
+    for (const m of merged) {
+      const result = isSameFixture(m, e, 8);
+      if (result.same) { existing = m; swapped = result.swapped; break; }
+    }
     if (existing) {
-      if (!existing.homeCrest) existing.homeCrest = e.homeCrest;
-      if (!existing.awayCrest) existing.awayCrest = e.awayCrest;
+      // When swapped=true, e's home crest belongs to existing's away team.
+      if (swapped) {
+        if (!existing.awayCrest && e.homeCrest) existing.awayCrest = e.homeCrest;
+        if (!existing.homeCrest && e.awayCrest) existing.homeCrest = e.awayCrest;
+      } else {
+        if (!existing.homeCrest) existing.homeCrest = e.homeCrest;
+        if (!existing.awayCrest) existing.awayCrest = e.awayCrest;
+      }
       if (!existing.liveDetail) existing.liveDetail = e.liveDetail;
       if (!existing.venue) existing.venue = e.venue;
       // NOTE: ESPN's `id` is an ESPN event id (espn:401882842), never a Streamed
