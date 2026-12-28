@@ -2904,6 +2904,23 @@ app.get('/api/sports/accuracy', async (req, res) => {
   }
 });
 
+// GET /api/sports/match-streams?home=..&away=..&kickoff=.. — FRESH playable ladder
+// The smartness layer: re-resolves signed strmfree / rockyvideo / IPTV sources
+// at REQUEST time (not build time) so a stale token never 403s the player.
+// Returns a ranked, HLS-first, fixture-locked-first ladder.
+app.get('/api/sports/match-streams', async (req, res) => {
+  try {
+    const { resolveFixtureStreams } = require('./services/fixtureSourceResolver');
+    const { home, away, league, sport, event, kickoff } = req.query;
+    const result = await resolveFixtureStreams({ home, away, league, sport, event, kickoff, pool });
+    res.set('Cache-Control', 'public, max-age=20, stale-while-revalidate=40');
+    res.json(result);
+  } catch (err) {
+    console.error('[fixtureSourceResolver] /api/sports/match-streams failed:', err.message);
+    res.status(502).json({ directSources: [], exactEmbedUrl: null, error: 'stream resolve failed' });
+  }
+});
+
 // GET /api/sports/match-sources?home=..&away=.. — on-demand direct sources for one fixture
 app.get('/api/sports/match-sources', async (req, res) => {
   try {

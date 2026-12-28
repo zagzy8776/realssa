@@ -2359,6 +2359,40 @@ async function getMatchSources({ home, away, homeCrest, awayCrest, sport, league
     ...probedFallback.filter(source => !eventStreams.directSources.some(event => event.url === source.url)),
   ];
 
+  // ── FRESH SIGNED HLS (the "smartness" layer) ──
+  // eventStreams resolved strmfree/rocky embeds to direct HLS, but strmfree
+  // tokens can be stale by click time. Re-resolve the strmfree / rocky embeds
+  // NOW (request time) and prepend the fresh manifests so the player starts on
+  // a live token rather than a 403. Best-effort: failure keeps the ladder.
+  try {
+    const embeds = [];
+    for (const s of exactServers) if (s?.url) embeds.push(s.url);
+    if (ctx.self?.exactEmbedUrl) embeds.push(ctx.self.exactEmbedUrl);
+    for (const e of (ctx.eventEmbeds || [])) if (e?.url) embeds.push(e.url);
+    const freshHls = [];
+    const strmfreeResolver = require('./strmfreeResolver');
+    await Promise.all(embeds.map(async (u) => {
+      try {
+        if (/strmfree\./i.test(u)) {
+          const hit = await strmfreeResolver.resolveStrmfreeStream(u);
+          if (hit?.url) freshHls.push(eventSource(hit.url, 'StreamFree (fresh)', '1080p'));
+        } else if (/rockyvideo\.|luvas\.click/i.test(u)) {
+          const arr = await resolveRockyVideoStream(u);
+          for (const s of arr || []) freshHls.push(s);
+        }
+      } catch (_) {}
+    }));
+    if (freshHls.length) {
+      const seen = new Set();
+      for (let i = directSources.length - 1; i >= 0; i--) {
+        // drop an older duplicate of a fresh manifest
+        if (freshHls.some(f => f.url === directSources[i].url)) directSources.splice(i, 1);
+      }
+      directSources.unshift(...freshHls.filter(s => s?.url && !seen.has(s.url) && seen.add(s.url)));
+    }
+  } catch (_) { /* keep the ladder as-is */ }
+
+
   // The mirror list can be empty (upstream hiccup, unusual namespace) while the
   // fixture itself is still known. In that case we still hand the client the
   // source/id pair so it can build embed.st/embed/<source>/<id>/1 itself —

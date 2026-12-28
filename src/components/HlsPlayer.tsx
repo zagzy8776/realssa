@@ -14,9 +14,15 @@ interface HlsPlayerProps {
    */
   fallbackSrcs?: string[];
   onFallbackUsed?: (usedSrc: string) => void;
+  /**
+   * Called ONCE when the whole fallback chain is exhausted (every source died).
+   * The parent can hand back a brand-new src (e.g. a freshly re-resolved signed
+   * stream) and the player will try it — self-healing a token that expired.
+   */
+  onExhausted?: () => void;
 }
 
-export function HlsPlayer({ src, autoPlay = true, controls = true, className = "", fallbackSrcs = [], onFallbackUsed }: HlsPlayerProps) {
+export function HlsPlayer({ src, autoPlay = true, controls = true, className = "", fallbackSrcs = [], onFallbackUsed, onExhausted }: HlsPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
   // The src we are CURRENTLY trying — starts as the prop, advances through
@@ -24,6 +30,8 @@ export function HlsPlayer({ src, autoPlay = true, controls = true, className = "
   const [activeSrc, setActiveSrc] = useState(src);
   const fallbackIdx = useRef(0);
   const hlsRef = useRef<Hls | null>(null);
+  // Only ask the parent for a fresh resolve ONCE per src, so we don't loop.
+  const exhaustedForSrc = useRef<string | null>(null);
   // The failover ladder can be ENRICHED after playback started (e.g. the TV
   // page appends the match-sources channel ladder once it arrives). Read it
   // through a ref so an updated ladder never restarts the running HLS session.
@@ -46,6 +54,11 @@ export function HlsPlayer({ src, autoPlay = true, controls = true, className = "
       setActiveSrc(next);
       setStreamError(null);
       return true;
+    }
+    // Exhausted — ask the parent ONCE for a freshly re-resolved src.
+    if (exhaustedForSrc.current !== src && typeof onExhausted === 'function') {
+      exhaustedForSrc.current = src;
+      try { onExhausted(); } catch (_) {}
     }
     return false;
   };

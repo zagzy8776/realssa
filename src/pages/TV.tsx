@@ -220,6 +220,45 @@ export default function TV() {
     return ladder;
   }, [isHlsUrl, isEmbedUrl, proxyStreamUrl]);
 
+  // ── Fresh stream resolve (the smartness layer) ──
+  // The feed bakes signed strmfree URLs at BUILD time; those tokens expire, so
+  // by the time a user clicks a match the manifest 403s. Ask the backend to
+  // re-resolve THIS fixture's playable ladder fresh (signed strmfree, rocky,
+  // IPTV), and put it AHEAD of whatever the feed held. Bounded + fail-open.
+  const resolveFreshStreams = useCallback(
+    async (meta: { home?: string; away?: string; sport?: string; league?: string; event?: string; kickoff?: string }): Promise<Array<{ url: string; label?: string; quality?: string; sourceTier?: string }>> => {
+      const home = (meta.home || '').trim();
+      const away = (meta.away || '').trim();
+      if (!home && !away && !meta.event) return [];
+      try {
+        const params = new URLSearchParams();
+        if (home) params.set('home', home);
+        if (away) params.set('away', away);
+        if (meta.sport) params.set('sport', meta.sport);
+        if (meta.league) params.set('league', meta.league);
+        if (meta.event) params.set('event', meta.event);
+        if (meta.kickoff) params.set('kickoff', meta.kickoff);
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 5000);
+        const res = await fetch(apiUrl(`/api/sports/match-streams?${params.toString()}`), {
+          headers: { Accept: 'application/json' },
+          signal: controller.signal,
+        });
+        window.clearTimeout(timer);
+        if (!res.ok) return [];
+        const data = await res.json();
+        const list = Array.isArray(data?.directSources) ? data.directSources : [];
+        const out = list
+          .map((s: { url?: string; label?: string; quality?: string; sourceTier?: string }) => ({
+            url: String(s?.url || ''), label: s?.label, quality: s?.quality, sourceTier: s?.sourceTier,
+          }))
+          .filter(s => s.url && isHlsUrl(s.url) && !isEmbedUrl(s.url));
+        return out;
+      } catch { return []; }
+    },
+    [isHlsUrl, isEmbedUrl],
+  );
+
   // The internet-crawled feed's own ladder is often dead (unsigned strmfree
   // links 403, omxx hosts 502). The match-sources endpoint carries the real
   // broadcaster channel ladder (ESPN/beIN/Sky mirrors) which is verified
@@ -319,6 +358,21 @@ export default function TV() {
           event: match.event,
         }, ladder);
       }
+      // ALWAYS re-resolve fresh: the feed's signed strmfree URL may already be
+      // expired. Put the fresh ladder AHEAD so playback starts on a live token.
+      void resolveFreshStreams({
+        home: match.home || undefined, away: match.away || undefined,
+        sport: match.sport, league: match.league, event: match.event, kickoff: match.kickoff || undefined,
+      }).then(fresh => {
+        if (!fresh.length) return;
+        const freshLadder = buildHlsLadder(fresh.map(f => ({ url: f.url })));
+        if (!freshLadder.length) return;
+        setSelectedStream(prev => prev ? { ...prev, stream_url: freshLadder[0] } : prev);
+        setFallbackSrcs(prev => {
+          const merged = [...freshLadder.slice(1), ...prev];
+          return merged.filter((u, i) => merged.indexOf(u) === i);
+        });
+      });
       return;
     }
     const norm = (s: string) => String(s || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -340,7 +394,18 @@ export default function TV() {
       stream_url: '', stream_type: 'hls', quality: 'Pending', language: 'English',
     });
     setSelectedChannel(null); setIsPlaying(true); wakeControls();
-  }, [streams, wakeControls, buildHlsLadder, isEmbedUrl, proxyStreamUrl, enrichLadderFromMatchSources]);
+    // No source at all on the row — ask the backend to resolve this fixture
+    // fresh (signed strmfree / rocky / IPTV) and start playing if it finds one.
+    void resolveFreshStreams({
+      home: match.home || undefined, away: match.away || undefined,
+      sport: match.sport, league: match.league, event: match.event, kickoff: match.kickoff || undefined,
+    }).then(fresh => {
+      const freshLadder = buildHlsLadder(fresh.map(f => ({ url: f.url })));
+      if (!freshLadder.length) return;
+      setSelectedStream(prev => prev ? { ...prev, stream_url: freshLadder[0], quality: 'HD' } : prev);
+      setFallbackSrcs(freshLadder.slice(1));
+    });
+  }, [streams, wakeControls, buildHlsLadder, isEmbedUrl, proxyStreamUrl, enrichLadderFromMatchSources, resolveFreshStreams]);
 
   const loadStreams = useCallback(async () => {
     setLoading(true);
@@ -564,7 +629,26 @@ export default function TV() {
         <section className="relative overflow-hidden rounded-3xl border border-white/10 bg-black shadow-2xl shadow-black/40">
           <div className="relative aspect-video min-h-[360px] w-full">
             {isPlaying && streamUrl && isHlsUrl(streamUrl) ? (
-              <HlsPlayer src={streamUrl} autoPlay controls className="object-contain" fallbackSrcs={fallbackSrcs} />
+              <HlsPlayer
+                src={streamUrl}
+                autoPlay
+                controls
+                className="object-contain"
+                fallbackSrcs={fallbackSrcs}
+                onExhausted={() => {
+                  // Every source died (e.g. a signed token expired mid-play).
+                  // Re-resolve THIS fixture fresh and restart on a live one.
+                  const meta = selectedStream
+                    ? { home: selectedStream.home_team, away: selectedStream.away_team, league: selectedStream.league, event: selectedStream.match_title, kickoff: (selectedStream as { kickoff?: string }).kickoff }
+                    : {};
+                  void resolveFreshStreams(meta).then(fresh => {
+                    const freshLadder = buildHlsLadder(fresh.map(f => ({ url: f.url })));
+                    if (!freshLadder.length) return;
+                    setSelectedStream(prev => prev ? { ...prev, stream_url: freshLadder[0] } : prev);
+                    setFallbackSrcs(freshLadder.slice(1));
+                  });
+                }}
+              />
             ) : isPlaying && (selectedChannel?.embedUrl || streamUrl) ? (
               <iframe
                 title={playerTitle}
