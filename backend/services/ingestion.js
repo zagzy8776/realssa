@@ -157,7 +157,40 @@ const FEED_CATEGORIES = [
       'https://prowrestlingstories.com/blog/feed/',
       'https://wrestletalk.com/feed/',
       'https://www.pwmania.com/feed',
-      'https://wrestlingheadlines.com/feed/'
+      'https://wrestlingheadlines.com/feed/',
+      // ── Fallback expansion (the thin-match-feed fix) ──────────────────────
+      // When the fixture feed is thin the Sports page needs news to fall back
+      // to. These are all keyless, per-league / per-section / African-first:
+      //   • BBC Sport per-league
+      'https://feeds.bbci.co.uk/sport/football/premier-league/rss.xml',
+      'https://feeds.bbci.co.uk/sport/football/la-liga/rss.xml',
+      'https://feeds.bbci.co.uk/sport/football/serie-a/rss.xml',
+      'https://feeds.bbci.co.uk/sport/football/champions-league/rss.xml',
+      'https://feeds.bbci.co.uk/sport/football/african/rss.xml',
+      //   • ESPN
+      'https://www.espn.com/espn/rss/soccer/news',
+      'https://www.espn.com/espn/rss/basketball/news',
+      'https://www.espn.com/espn/rss/football/news',
+      //   • ESPN Africa
+      'https://www.espn.com/espn/rss/africa/news',
+      //   • SuperSport (already present as supersport.com/rss — add the sport desk)
+      'https://supersport.com/football/rss',
+      'https://supersport.com/rugby/rss',
+      //   • Goal
+      'https://www.goal.com/en/feeds/news?fmt=rss',
+      //   • Kickoff Nigeria
+      'https://kickoffnigeria.com/feed/',
+      //   • Complete Sports per-section
+      'https://www.completesports.com/category/football/feed/',
+      'https://www.completesports.com/category/super-eagles/feed/',
+      'https://www.completesports.com/category/npfl/feed/',
+      //   • Pulse Sport
+      'https://www.pulse.ng/sports/rss',
+      'https://www.pulse.ng/sports/football/rss',
+      //   • CAF / Nigerian Premier League / NPFL
+      'https://www.cafonline.com/rss/',
+      'https://www.npfl.ng/feed/',
+      'https://www.the-npfl.com/feed/'
     ]
   },
   {
@@ -1211,11 +1244,10 @@ async function ingestAllFeeds(pool, rssParser, targetCategory = null) {
               console.warn('[EventBus Ingest Dispatch Skipped]:', evErr.message);
             }
 
-            // Generate AI Discussion Starter comment for featured or AI-summarized articles
-            if (isFeatured || aiSummary) {
-              generateDiscussionStarter(pool, `rss-${articleId}`, title, aiSummary || description, category)
-                .catch(err => console.warn('Discussion starter trigger error:', err.message));
-            }
+            // Fire the discussion starter on PUBLISH (not on view). Template
+            // bank, no LLM — always safe to call, de-duped per article inside.
+            generateDiscussionStarter(pool, `rss-${articleId}`, title, aiSummary || description, category)
+              .catch(err => console.warn('Discussion starter trigger error:', err.message));
 
             // Insert extracted entities
             if (extractedEntities.length > 0) {

@@ -2,6 +2,13 @@ const fetch = require('node-fetch');
 
 const API_BASE = 'https://api.football-data.org/v4';
 
+// KEYLESS MODE (the spec): sportsBot still does notifications + standings, but
+// it must NOT depend on the keyed API for the fixture feed anymore — the Python
+// scraper worker's reconciler fills `matches`. Set SPORTSBOT_KEYLESS=false to
+// restore the old football-data.org / API-SPORTS path (deleted after a week of
+// clean consensus).
+const KEYLESS_MODE = process.env.SPORTSBOT_KEYLESS !== 'false';
+
 // Poll matches every 45 seconds during live matches, 2 minutes otherwise
 const POLL_INTERVAL_LIVE = 45 * 1000;
 const POLL_INTERVAL_IDLE = 2 * 60 * 1000;
@@ -30,6 +37,8 @@ const LEAGUE_MAPPING = Object.fromEntries(COMPETITIONS.map(c => [c.slug, c.code]
 let isPolling = false;
 
 async function fetchWithToken(endpoint) {
+  // KEYLESS MODE: skip the keyed API entirely — the worker feeds `matches`.
+  if (KEYLESS_MODE) return null;
   const apiKey = process.env.FOOTBALL_DATA_API_KEY;
   if (!apiKey) {
     console.warn('[sportsBot] FOOTBALL_DATA_API_KEY is not set. Skipping fetch.');
@@ -101,7 +110,13 @@ async function pollMatches(pool, notificationService) {
     }
 
     if (matches.length === 0) {
-      console.log('[sportsBot] No matches found for the current window.');
+      if (KEYLESS_MODE) {
+        // The worker's reconciler fills `matches`; derive notifications from it.
+        await notifyFromReconciledMatches(pool, notificationService);
+        console.log('[sportsBot] Keyless mode: notifications ran from reconciled matches.');
+      } else {
+        console.log('[sportsBot] No matches found for the current window.');
+      }
       isPolling = false;
       return;
     }
@@ -290,9 +305,84 @@ async function pollMatches(pool, notificationService) {
 }
 
 /**
+ * Keyless notification source: read the reconciled `matches` table (filled by
+ * the Python worker) and fire kickoff / goal / full-time notifications. No
+ * keyed API needed. Goal dedup keys on the previous observed score so a
+ * restart does not double-fire.
+ */
+async function notifyFromReconciledMatches(pool, notificationService) {
+  if (!pool) return;
+  try {
+    const res = await pool.query(`
+      SELECT match_id, provider_match_id, competition_name, home_team_name, away_team_name,
+             home_score, away_score, status, kickoff_at, updated_at
+      FROM matches
+      WHERE status IN ('live', 'scheduled')
+         OR (status = 'finished' AND updated_at > NOW() - INTERVAL '30 minutes')
+    `);
+    const SITE_URL = 'https://realssanews.com.ng';
+    const sportsUrl = `${SITE_URL}/sports`;
+    for (const m of res.rows) {
+      const id = m.match_id || m.provider_match_id;
+      if (!id) continue;
+      const home = m.home_team_name || 'Home';
+      const away = m.away_team_name || 'Away';
+      const comp = m.competition_name || 'Football';
+      const hs = m.home_score ?? 0;
+      const as_ = m.away_score ?? 0;
+
+      // Load the last notified state (if any).
+      const prevRes = await pool.query(
+        `SELECT status, last_notified_score FROM matches WHERE provider_match_id = $1`,
+        [m.provider_match_id]
+      );
+      const prev = prevRes.rows[0] || {};
+      const prevScore = prev.last_notified_score || null;
+      const newScore = `${hs}-${as_}`;
+
+      if (notificationService && m.status === 'live') {
+        if (prev.status !== 'live') {
+          await notificationService.sendToTopic('sports', {
+            title: `🟢 KICKOFF! ${home} vs ${away}`,
+            body: `${comp} is now live — follow the action!`,
+            url: sportsUrl, category: 'sports', priority: 10,
+          }).catch(() => {});
+        }
+        if (prevScore && prevScore !== newScore) {
+          await notificationService.sendToTopic('sports', {
+            title: `⚽ GOAL! ${home} ${hs} - ${as_} ${away}`,
+            body: comp, url: sportsUrl, category: 'sports', priority: 10,
+          }).catch(() => {});
+        }
+        if (!prevScore) {
+          await pool.query(
+            `UPDATE matches SET last_notified_score = $1 WHERE provider_match_id = $2`,
+            [newScore, m.provider_match_id]
+          ).catch(() => {});
+        }
+      }
+      if (notificationService && prev.status === 'live' && m.status === 'finished') {
+        await notificationService.sendToTopic('sports', {
+          title: `🏁 FT: ${home} ${hs} - ${as_} ${away}`,
+          body: `${comp} — Full Time`, url: sportsUrl, category: 'sports',
+        }).catch(() => {});
+      }
+    }
+  } catch (e) {
+    console.warn('[sportsBot] reconciled notifications failed:', e.message);
+  }
+}
+
+/**
  * Fetches standings for active competitions with a staggered delay to respect API rate limits
  */
 async function fetchAndCacheStandings(pool) {
+  // KEYLESS MODE: standings are crawled by the Python worker into league_tables;
+  // the keyed football-data.org standings path is a no-op here.
+  if (KEYLESS_MODE) {
+    console.log('[sportsBot] Keyless mode: standings handled by the scraper worker.');
+    return;
+  }
   console.log('[sportsBot] Starting staggered standings update for all competitions...');
 
   // Competitions that support standings (knockout-only comps like WC/EURO/UCL have group stages)
@@ -403,6 +493,7 @@ function initSportsBot(pool, notificationService) {
 }
 
 async function fetchApiSportsMatches(poolInstance) {
+  if (KEYLESS_MODE) return; // worker's reconciler owns the feed now
   const apiKey = process.env.API_SPORTS_KEY || '63d52762b17e113314e8fd12e69134c1';
   const db = poolInstance;
   if (!apiKey || !db) return;

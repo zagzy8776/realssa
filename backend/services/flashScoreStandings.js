@@ -153,6 +153,14 @@ async function discoverStandingsLinks() {
  * can use them directly.
  */
 async function runFlashScoreStandings(pool) {
+  // Repointed to the Python scraper worker: standings.py crawls FlashScore.mobi
+  // through the SAME proxy pool and dead-source memory as the fixture adapters,
+  // and writes the identical league_tables shape. When the worker is authoritative
+  // (default), Node's inline crawl is skipped so we never double-hit FlashScore.
+  if (process.env.STANDINGS_WORKER_OWNS !== 'false') {
+    console.log('[flashScoreStandings] Repointed to scraper worker (standings.py) — skipping inline crawl.');
+    return { crawled: 0, upserted: 0, byLeague: {}, delegated: true };
+  }
   const links = await discoverStandingsLinks();
   console.log(`[flashScoreStandings] Discovered ${links.length} league standings pages`);
 

@@ -115,3 +115,20 @@ describe('MatchRow — league group header', () => {
     expect(screen.getAllByText('Premier League').length).toBeGreaterThan(0);
   });
 });
+
+describe('MatchRow — crest pairing', () => {
+  it('renders the home crest next to the home team and the away crest next to the away team', () => {
+    const { container } = render(
+      <MatchRow match={baseMatch({ isLive: true, status: 'live', score: '2-1' })} />
+    );
+    // Home crest comes first in the DOM, then the home name; the away block
+    // holds the away name and its own crest — a crest must never sit against
+    // the opponent's name ("Chelsea showing the opponent's logo").
+    const imgs = Array.from(container.querySelectorAll('img')).map(i => i.getAttribute('src'));
+    expect(imgs).toEqual(['https://c.test/57.png', 'https://c.test/61.png']);
+    const arsenal = screen.getByText('Arsenal').parentElement!;
+    const chelsea = screen.getByText('Chelsea').parentElement!;
+    expect(arsenal.querySelector('img')?.getAttribute('src')).toBe('https://c.test/57.png');
+    expect(chelsea.querySelector('img')?.getAttribute('src')).toBe('https://c.test/61.png');
+  });
+});

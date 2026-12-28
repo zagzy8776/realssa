@@ -30,7 +30,13 @@ if (!DATABASE_URL) {
 }
 
 const MIGRATIONS = [
-  'migrations/004_add_sports_and_click_tables.sql'
+  'migrations/004_add_sports_and_click_tables.sql',
+  // Sports reconciliation: teams/aliases/observations + source_accuracy +
+  // canonical `matches` columns. Applied in order; both are idempotent.
+  'migrations/005_sports_reconciliation.sql',
+  'migrations/005_sports_reconciliation_part2.sql',
+  // Room bots (the 400-in-the-room chat, no LLM).
+  'migrations/006_room_bots.sql'
 ];
 
 function redact(url) {

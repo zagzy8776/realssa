@@ -1049,24 +1049,36 @@ async function resolveExactServers(exactSources) {
 async function fetchDbMatches(pool) {
   if (!pool) return [];
   try {
+    // WIDENED WINDOW (the empty-Sports-page fix): the old query only looked at
+    // live/scheduled or a 3h kickoff tail, so at 3am the page had nothing to
+    // feature. The reconciled `matches` table is now filled by the Python
+    // worker for today + tomorrow + yesterday, so read all of it:
+    //   • live/scheduled any time soon
+    //   • today's remaining fixtures
+    //   • tomorrow's fixtures
+    //   • yesterday's results
+    // The page's ladder decides what to show first; this just supplies rows.
     const r = await pool.query(`
-      SELECT provider_match_id, competition_name, home_team_name, home_team_crest,
-             away_team_name, away_team_crest, status, minute, home_score, away_score, kickoff_at
+      SELECT provider_match_id, match_id, competition_name, home_team_name, home_team_crest,
+             away_team_name, away_team_crest, status, minute, home_score, away_score, kickoff_at,
+             source, consensus, live_detail, venue,
+             COALESCE(home_team_crest_url, home_team_crest) AS crest_home,
+             COALESCE(away_team_crest_url, away_team_crest) AS crest_away
       FROM matches
-      WHERE status IN ('live', 'scheduled')
-         OR kickoff_at > NOW() - INTERVAL '3 hours'
+      WHERE status IN ('live', 'scheduled', 'postponed')
+         OR kickoff_at BETWEEN NOW() - INTERVAL '30 hours' AND NOW() + INTERVAL '54 hours'
       ORDER BY (status = 'live') DESC, kickoff_at ASC
-      LIMIT 120
+      LIMIT 240
     `);
     return r.rows.map(m => ({
-      id: `db:${m.provider_match_id}`,
+      id: `db:${m.match_id || m.provider_match_id}`,
       event: `${m.home_team_name} vs ${m.away_team_name}`,
       sport: 'Football',
       league: m.competition_name || '',
       home: m.home_team_name || null,
       away: m.away_team_name || null,
-      homeCrest: m.home_team_crest || null,
-      awayCrest: m.away_team_crest || null,
+      homeCrest: m.crest_home || m.home_team_crest || null,
+      awayCrest: m.crest_away || m.away_team_crest || null,
       kickoff: m.kickoff_at || null,
       // The scraper can lag, leaving a genuinely in-play game as 'scheduled'.
       // Trust `live` — but only while the clock agrees. STALE-LIVE FIX: a row
@@ -1084,13 +1096,20 @@ async function fetchDbMatches(pool) {
       score: (m.home_score != null || m.away_score != null)
         ? `${m.home_score ?? 0}-${m.away_score ?? 0}`
         : null,
+      liveDetail: m.live_detail || null,
+      venue: m.venue || null,
+      consensus: m.consensus || null,
+      // `source` is kept internally for merge/telemetry and stripped before
+      // serializing (see stripUpstreamFields) — never leaked to the browser.
       source: 'db',
+      _fingerprint: m.match_id || m.provider_match_id || null,
     }));
   } catch (e) {
     console.warn('[sportsStreams] DB fixture fetch failed:', e.message);
     return [];
   }
 }
+
 
 // ── Source 2b: RockyVideo API (137+ events, basketball/nfl/nhl/boxing/etc.) ──
 //
@@ -2010,13 +2029,72 @@ async function buildFeed(pool) {
   };
 }
 
+// ══════════════════════════════════════════════════════════════
+//  Obscurity layer — never leak where the data comes from
+// ══════════════════════════════════════════════════════════════
+// Frontend ONLY ever calls /api/sports/matches on our own domain. Two things
+// would betray the upstream origin:
+//   1. an upstream crest URL (Sofascore / Flashscore / ESPN CDN) on a card
+//   2. a `source` field naming an upstream ("sofascore", "espn", …)
+// We strip the source field (kept in match_observations + merged internals for
+// our eyes) and rewrite any non-self-hosted crest to OUR image route.
+const SELF_HOST_SOURCES = [
+  'realssanews.com.ng',
+  'r2.cloudflarestorage.com',
+];
+const SAFE_CREST_RE = /^https?:\/\/([a-z0-9.-]*realssanews\.com\.ng|[a-z0-9.-]*r2\.cloudflarestorage\.com)\//i;
+
+function isSafeCrestUrl(url) {
+  if (!url || typeof url !== 'string') return false;
+  // Our own crest image route is always safe.
+  if (url.startsWith('/api/sports/crest') || url.startsWith('/crests/')) return true;
+  if (SAFE_CREST_RE.test(url)) return true;
+  // data: URIs are inline, no upstream host.
+  if (/^data:/i.test(url)) return true;
+  // Relative same-origin path.
+  if (url.startsWith('/')) return true;
+  return false;
+}
+
+function proxiedCrestUrl(url) {
+  if (!url || typeof url !== 'string') return url || null;
+  if (isSafeCrestUrl(url)) return url;
+  // Route through our own image proxy so no upstream host reaches the browser.
+  return `/api/sports/crest?u=${encodeURIComponent(url)}`;
+}
+
+function stripUpstreamMatch(m) {
+  if (!m || typeof m !== 'object') return m;
+  const out = { ...m };
+  // Provenance fields never reach the browser.
+  delete out.source;
+  delete out.streamSource;
+  delete out.streamSources;
+  delete out.exactSources;
+  delete out.streamId;
+  delete out._fingerprint;
+  // Our source label — same rule as the article source label.
+  out.sourceLabel = 'RealSSA';
+  // Crests: rewrite any upstream host to our own image route.
+  out.homeCrest = proxiedCrestUrl(out.homeCrest);
+  out.awayCrest = proxiedCrestUrl(out.awayCrest);
+  // Embedded event URLs (rockyvideo/strmfree/embed.st) are our own player
+  // entry points and were already same-origin/relayed; leave them.
+  return out;
+}
+
+function stripUpstreamFeed(feed) {
+  if (!feed || !Array.isArray(feed.matches)) return feed;
+  return { ...feed, matches: feed.matches.map(stripUpstreamMatch) };
+}
+
 async function getMatches(pool, opts = {}) {
   const staleOk = opts.staleOk !== false;
   try {
     const cached = await redisService.getCached(MATCHES_CACHE_KEY);
     // Full TTL window: fresh
     if (cached?.matches?.length && cached?._freshUntil && Date.now() < cached._freshUntil) {
-      return cached;
+      return stripUpstreamFeed(cached);
     }
     // Between fresh window and stale window: serve stale, refresh in background
     if (cached?.matches?.length && staleOk && Date.now() < cached._staleUntil) {
@@ -2025,7 +2103,7 @@ async function getMatches(pool, opts = {}) {
           { ...fresh, _freshUntil: Date.now() + MATCHES_TTL * 1000, _staleUntil: Date.now() + MATCHES_STALE * 1000 },
           MATCHES_STALE + 60))
         .catch(() => {});
-      return cached;
+      return stripUpstreamFeed(cached);
     }
   } catch (_) {}
 
@@ -2038,8 +2116,9 @@ async function getMatches(pool, opts = {}) {
   if (feed.matches?.length) {
     redisService.setCached(MATCHES_CACHE_KEY, withMeta, MATCHES_STALE + 60).catch(() => {});
   }
-  return withMeta;
+  return stripUpstreamFeed(withMeta);
 }
+
 
 // On-demand direct sources for a single fixture (category browsing / ESPN matches)
 function sourcesCacheKey(home, away) {
@@ -2451,6 +2530,7 @@ module.exports = { getMatches, getMatchSources, markChannelDead, getInstantFeedS
   usLeagueKey, espnCrestUrl, enrichUsLeagueCrests, US_LEAGUE_CRESTS,
   markChannelDead, isChannelDead,
   probeSource, probeLadder,
+  stripUpstreamMatch, stripUpstreamFeed, proxiedCrestUrl, isSafeCrestUrl,
   resetIptvMemo: () => { _iptvMemo = null; _iptvMemoAt = 0; },
   resetDeadChannels: () => { _deadChannels.clear(); },
 } };

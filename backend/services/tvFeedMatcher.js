@@ -81,6 +81,21 @@ function hasValue(v) {
 }
 
 /**
+ * True when `incoming` names the same two teams as `base` but in REVERSED
+ * home/away order. `fixtureKey` sorts the pair (so "A vs B" and "B vs A" share
+ * a key), which is what makes the merge possible — but it also means a source
+ * that lists the fixture the other way round must have its crests/scores
+ * SWAPPED before copying them onto `base`, or each team ends up wearing its
+ * opponent's badge ("Chelsea showing the opponent's logo").
+ */
+function isReversedOrder(base, incoming) {
+  const bh = normalizeTeam(base.home), ba = normalizeTeam(base.away);
+  const ih = normalizeTeam(incoming.home), ia = normalizeTeam(incoming.away);
+  if (!bh || !ba || !ih || !ia) return false;
+  return bh === ia && ba === ih && bh !== ba;
+}
+
+/**
  * Merge a list of raw crawled events into one entry per fixture, keeping the
  * best field from every source. Returns merged events shaped like the crawler
  * output (id/home/away/crest/score/embedUrl/source/... + _sources[] audit).
@@ -94,11 +109,21 @@ function mergeCrawledEvents(events) {
     const existing = byKey.get(key);
     if (!existing) { byKey.set(key, { ...ev, _sources: [ev.source || 'crawl'] }); continue; }
     const m = existing;
-    if (!hasValue(m.homeCrest) && hasValue(ev.homeCrest)) m.homeCrest = ev.homeCrest;
-    if (!hasValue(m.awayCrest) && hasValue(ev.awayCrest)) m.awayCrest = ev.awayCrest;
-    if (!hasValue(m.score) && hasValue(ev.score)) m.score = ev.score;
-    if (m.homeScore == null && ev.homeScore != null) m.homeScore = ev.homeScore;
-    if (m.awayScore == null && ev.awayScore != null) m.awayScore = ev.awayScore;
+    // The fixture key is a SORTED team pair, so this source may list the same
+    // fixture in the opposite home/away order. Swap crests/scores before
+    // copying them onto the kept entry (otherwise the logos end up on the
+    // wrong team — each club shows its opponent's badge).
+    const reversed = isReversedOrder(m, ev);
+    const inHomeCrest = reversed ? ev.awayCrest : ev.homeCrest;
+    const inAwayCrest = reversed ? ev.homeCrest : ev.awayCrest;
+    if (!hasValue(m.homeCrest) && hasValue(inHomeCrest)) m.homeCrest = inHomeCrest;
+    if (!hasValue(m.awayCrest) && hasValue(inAwayCrest)) m.awayCrest = inAwayCrest;
+    if (!hasValue(m.score) && hasValue(ev.score)) {
+      const parts = String(ev.score).split(/\s*[-:]\s*/);
+      m.score = reversed && parts.length === 2 ? `${parts[1]}-${parts[0]}` : ev.score;
+    }
+    if (m.homeScore == null && ev.homeScore != null) m.homeScore = reversed ? ev.awayScore : ev.homeScore;
+    if (m.awayScore == null && ev.awayScore != null) m.awayScore = reversed ? ev.homeScore : ev.awayScore;
     if (!hasValue(m.kickoff) && hasValue(ev.kickoff)) m.kickoff = ev.kickoff;
     if (!hasValue(m.league) && hasValue(ev.league)) m.league = ev.league;
     if (!hasValue(m.sport) && hasValue(ev.sport)) m.sport = ev.sport;
@@ -311,6 +336,23 @@ async function buildLiveSportsFeed(options = {}) {
   try { const { getIptvChannels } = require('./sportsStreamService'); channels = await getIptvChannels(); }
   catch (_) { try { const c = await redisService.getCached('sports:iptv:v1'); if (Array.isArray(c)) channels = c; } catch(_){} }
 
+  // ── strmfree signed-URL resolution ────────────────────────────────────────
+  // The strmfree crawler only knows the EVENT (embed page). The old code guessed
+  // `https://strmfree.pk/live-cdn/<slug>1080p/index.m3u8` which the CDN answers
+  // **403** (it needs the signed `_t/_ta/_e/_s/_sa` query from the embed page).
+  // Resolve the real signed manifest for strmfree events (bounded + cached).
+  const strmfreeResolver = require('./strmfreeResolver');
+  const sfEvents = unique.filter(ev => ev.source === 'strmfree' && ev.embedUrl);
+  await Promise.all(sfEvents.slice(0, 24).map(async (ev) => {
+    try {
+      const hit = await strmfreeResolver.resolveStrmfreeStream(ev.embedUrl);
+      if (hit?.url) {
+        ev.signedUrl = hit.url;
+        ev.isLive = ev.isLive !== false; // resolver knows IS_LIVE; keep as-is
+      }
+    } catch (_) {}
+  }));
+
   const matched = unique.map(ev => {
     let bestCh = null, bestScore = 0;
     if (channels.length && (ev.home || ev.away)) {
@@ -328,7 +370,15 @@ async function buildLiveSportsFeed(options = {}) {
     const ds = [];
     if (ev.embedUrl && /^https?:\/\//i.test(ev.embedUrl)) ds.push({url:ev.embedUrl,quality:'Embed',label:`${ev.source} Player`,sourceTier:'event',exact:true,matchScore:15});
     if (bestCh?.url && /^https?:\/\//i.test(bestCh.url)) ds.push({url:bestCh.url,quality:'Auto',label:bestCh.name,sourceTier:bestScore>=8?'team':bestScore>=5?'broadcaster':'generic',matchScore:bestScore});
-    if (ev.source==='strmfree' && ev.id) { const sk=ev.id.split(':')[1]||''; if(sk) ds.push({url:`https://strmfree.pk/live-cdn/${sk}1080p/index.m3u8`,quality:'1080p',label:'StreamFree 1080p',sourceTier:'event',exact:true,matchScore:14}); }
+    if (ev.source==='strmfree' && ev.id) {
+      const sk = ev.id.split(':')[1] || '';
+      if (ev.signedUrl) {
+        // SIGNED live manifest resolved from the embed page — the one that
+        // actually plays (the unsigned guess below answers 403).
+        ds.push({url:ev.signedUrl,quality:'1080p',label:'StreamFree 1080p',sourceTier:'event',exact:true,matchScore:15});
+      }
+      if (sk) ds.push({url:`https://strmfree.pk/live-cdn/${sk}1080p/index.m3u8`,quality:'1080p',label:'StreamFree 1080p (cdn)',sourceTier:'event',exact:true,matchScore:13});
+    }
     const conf = bestScore>=12?{level:'match',exact:true,label:bestCh?.name||ev.source}:bestScore>=8?{level:'match',exact:true,label:bestCh?.name||ev.source}:bestScore>=5?{level:'channel',exact:false,label:bestCh?.name||ev.league}:bestScore>0?{level:'generic',exact:false,label:bestCh?.name||'Live TV'}:{level:'none',exact:false,label:ev.source||'Internet Feed'};
     return { id:ev.id, event:ev.title||`${ev.home||'Home'} vs ${ev.away||'Away'}`, sport:ev.sport||'Sports', league:ev.league||'', home:ev.home||null, away:ev.away||null, homeCrest:ev.homeCrest||null, awayCrest:ev.awayCrest||null, homeScore:ev.homeScore??null, awayScore:ev.awayScore??null, score:ev.score||null, kickoff:ev.kickoff||null, isLive:ev.isLive!==false, status:ev.isLive===false?'finished':'live', source:ev.source||'crawl', directSources:ds, liveConfidence:conf, signedSources:ds.map(s=>({...s,...signStreamUrl(s.url,ev.id,ev.source)})) };
   });

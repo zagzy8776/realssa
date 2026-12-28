@@ -2821,6 +2821,89 @@ app.get('/api/sports/matches', async (req, res) => {
   }
 });
 
+// GET /api/sports/crest?u=<encoded upstream url>
+// Same-origin crest image relay so no upstream host ever reaches the browser.
+// The feed rewrites any non-self-hosted crest to this route; the bytes are
+// fetched once, cached in-process and HTTP-cached long (the filename is keyed
+// in the worker's R2 so this is only a fallback for un-migrated crests).
+const crestProxyCache = new Map(); // url -> { buf, type, at }
+app.get('/api/sports/crest', async (req, res) => {
+  const target = String(req.query.u || '').trim();
+  if (!/^https?:\/\//i.test(target)) return res.status(400).send('Missing crest url');
+  const hit = crestProxyCache.get(target);
+  if (hit && Date.now() - hit.at < 24 * 60 * 60 * 1000) {
+    res.setHeader('Content-Type', hit.type);
+    res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
+    return res.send(hit.buf);
+  }
+  try {
+    const r = await axios.get(target, {
+      responseType: 'arraybuffer', timeout: 8000, maxRedirects: 3,
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36', 'Accept': 'image/*,*/*;q=0.8' },
+    });
+    const type = String(r.headers['content-type'] || 'image/png');
+    if (!/^image\//i.test(type)) return res.status(404).send('Not an image');
+    const buf = Buffer.from(r.data);
+    crestProxyCache.set(target, { buf, type, at: Date.now() });
+    res.setHeader('Content-Type', type);
+    res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
+    return res.send(buf);
+  } catch (e) {
+    return res.status(502).send('Crest fetch failed');
+  }
+});
+
+// GET /api/sports/standings — cached league tables for the Sports page
+// "always show tables" section. Reads league_tables (written by the Python
+// worker's standings crawler, which shares the worker's proxy pool).
+app.get('/api/sports/standings', async (req, res) => {
+  try {
+    if (!pool) return res.json({ leagues: [] });
+    const limit = Math.min(20, parseInt(req.query.limit) || 8);
+    const r = await pool.query(
+      `SELECT DISTINCT ON (league_slug) league_slug, standings, scraped_at
+       FROM league_tables
+       WHERE standings IS NOT NULL
+       ORDER BY league_slug, scraped_at DESC`
+    );
+    const leagues = (r.rows || [])
+      .map(row => ({
+        league_slug: row.league_slug,
+        standings: Array.isArray(row.standings) ? row.standings : (row.standings || []),
+        scraped_at: row.scraped_at,
+      }))
+      .filter(l => (Array.isArray(l.standings) ? l.standings.length : 0) > 0)
+      .slice(0, limit);
+    res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+    res.json({ leagues });
+  } catch (err) {
+    console.warn('[standings overview]', err.message);
+    res.json({ leagues: [] });
+  }
+});
+
+// GET /api/sports/accuracy — per-source accuracy dashboard (internal)
+// shows observations submitted, consensus wins/losses, last success and a
+// flag for anything under 70%.
+app.get('/api/sports/accuracy', async (req, res) => {
+  try {
+    if (!pool) return res.json({ sources: [] });
+    const r = await pool.query(
+      `SELECT source, observations, consensus_wins, consensus_losses, weight, flagged,
+              last_success, last_error,
+              CASE WHEN (consensus_wins + consensus_losses) > 0
+                   THEN ROUND(100.0 * consensus_wins / (consensus_wins + consensus_losses), 1)
+                   ELSE NULL END AS accuracy_pct
+       FROM source_accuracy
+       ORDER BY accuracy_pct DESC NULLS LAST`
+    );
+    res.set('Cache-Control', 'public, max-age=60');
+    res.json({ sources: r.rows || [] });
+  } catch (err) {
+    res.json({ sources: [] });
+  }
+});
+
 // GET /api/sports/match-sources?home=..&away=.. — on-demand direct sources for one fixture
 app.get('/api/sports/match-sources', async (req, res) => {
   try {
@@ -2934,6 +3017,26 @@ function rewritePlaylist(body, targetUrl, origin) {
   return out.join('\n');
 }
 
+// GET /api/sports/strmfree-resolve?embed=<strmfree embed url>
+// Resolves a strmfree.st embed page to its SIGNED live m3u8 (embed → tokens →
+// get-stream-key → signed manifest). Used by the TV page to turn a dead
+// guessed `strmfree.pk/…/index.m3u8` (403) into the playable signed stream.
+app.get('/api/sports/strmfree-resolve', async (req, res) => {
+  const embed = String(req.query.embed || req.query.url || '');
+  if (!embed) return res.status(400).json({ error: 'embed parameter required' });
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  try {
+    const { resolveStrmfreeStream } = require('./services/strmfreeResolver');
+    const hit = await resolveStrmfreeStream(embed);
+    if (!hit) return res.status(404).json({ ok: false });
+    res.setHeader('Cache-Control', 'public, max-age=120');
+    return res.json({ ok: true, ...hit });
+  } catch (err) {
+    console.warn('[strmfree-resolve] failed:', err.message);
+    return res.status(502).json({ ok: false, error: err.message });
+  }
+});
+
 // GET /api/sports/proxy-key?url=... — serves the 16-byte AES-128 HLS key.
 //
 // The playlist rewrite points `#EXT-X-KEY` URIs here so the PLAYER fetches the
@@ -3046,6 +3149,18 @@ app.get('/api/sports/proxy-stream', async (req, res) => {
         console.warn('[Stream Proxy] AES-128 decrypt failed, relaying raw:', targetUrl, decErr.message);
       }
     }
+
+    // strmfree↔tiktok CDN segments are a tiny WebP container around real
+    // MPEG-TS (RIFF….WEBPVP8L…EXIF… then 0x47 sync bytes). Strip the wrapper
+    // so hls.js receives plain TS. No-op for everything else.
+    try {
+      const { stripWebpWrapper } = require('./services/strmfreeResolver');
+      const plainTs = stripWebpWrapper(buf);
+      if (plainTs !== buf) {
+        buf = plainTs;
+        res.setHeader('Content-Type', 'video/mp2t');
+      }
+    } catch (_) { /* optional */ }
 
     res.setHeader('Content-Type', ctype || 'video/mp2t');
     res.setHeader('Cache-Control', 'public, max-age=300');
@@ -3351,6 +3466,78 @@ app.get('/api/streams', async (req, res) => {
     res.json(result.rows || []);
   } catch (err) {
     res.json([]);
+  }
+});
+
+// ── Utility proxies: weather + FX (homepage WeatherCard / UtilityStrip) ──
+// The homepage's useWeather() / UtilityStrip call
+// GET /api/utility/weather (wttr.in proxy) and GET /api/utility/fx.
+// These used to live only in the Vercel api/index.js handler, but browser
+// traffic goes to this Northflank API — so the weather card answered 404
+// and stayed on "Weather unavailable". Third-party calls are cached in-process
+// for 10 minutes so wttr.in is hit once per window, not once per visitor
+// (wttr.in rate-limits per-IP aggressively).
+const utilityCache = new Map(); // key -> { data, at }
+const UTILITY_TTL_MS = 10 * 60 * 1000;
+const getUtility = async (key, fetcher) => {
+  const hit = utilityCache.get(key);
+  if (hit && Date.now() - hit.at < UTILITY_TTL_MS) return hit.data;
+  const data = await fetcher();
+  if (data) utilityCache.set(key, { data, at: Date.now() });
+  return data || hit?.data || null;
+};
+app.get('/api/utility/fx', async (req, res) => {
+  try {
+    const fx = await getUtility('fx:NGN', async () => {
+      const r = await fetch('https://open.er-api.com/v6/latest/NGN', { signal: AbortSignal.timeout(5000) });
+      if (!r.ok) throw new Error(`FX ${r.status}`);
+      const data = await r.json();
+      const rates = data?.rates || {};
+      if (!rates.USD) return null;
+      return {
+        usd: 1 / rates.USD,
+        gbp: rates.GBP ? 1 / rates.GBP : undefined,
+        eur: rates.EUR ? 1 / rates.EUR : undefined,
+      };
+    });
+    res.set('Cache-Control', 'public, s-maxage=600, stale-while-revalidate=1800');
+    res.json(fx || {});
+  } catch (err) {
+    console.warn('[Utility] FX proxy failed:', err.message);
+    res.json({});
+  }
+});
+app.get('/api/utility/weather', async (req, res) => {
+  try {
+    const lat = Number(req.query.lat);
+    const lon = Number(req.query.lon);
+    const hasCoords = Number.isFinite(lat) && Number.isFinite(lon)
+      && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180;
+    const query = hasCoords ? `${lat},${lon}` : '';
+    const key = hasCoords ? `wx:${lat.toFixed(2)},${lon.toFixed(2)}` : 'wx:default';
+    const weather = await getUtility(key, async () => {
+      const r = await fetch(`https://wttr.in/${query}?format=j1`, { signal: AbortSignal.timeout(5000) });
+      if (!r.ok) throw new Error(`Weather ${r.status}`);
+      const data = await r.json();
+      const current = data.current_condition?.[0];
+      const nearestArea = data.nearest_area?.[0];
+      const city = nearestArea?.areaName?.[0]?.value || '';
+      const country = nearestArea?.country?.[0]?.value || '';
+      if (!current?.temp_C || !city) return null;
+      return {
+        temp: `${current.temp_C}°C`,
+        condition: current.weatherDesc?.[0]?.value || 'Clear',
+        location: country ? `${city}, ${country}` : city,
+        country,
+        humidity: `${current.humidity ?? '--'}%`,
+        windSpeed: `${current.windspeedKmph ?? '--'} km/h`,
+      };
+    });
+    res.set('Cache-Control', 'public, s-maxage=600, stale-while-revalidate=1800');
+    res.json(weather || {});
+  } catch (err) {
+    console.warn('[Utility] Weather proxy failed:', err.message);
+    res.json({});
   }
 });
 
@@ -5542,24 +5729,93 @@ app.get('/api/ads/active', async (req, res) => {
   }
 });
 
-// --- Intelligent @RealSSA_Bot Comment Assistant Endpoint ---
+// --- @RealSSA_Bot Comment Assistant Endpoint (keyword router, no LLM) ---
 app.post('/api/bot/comment-reply', async (req, res) => {
-  const { commentText, articleTitle, articleContext } = req.body;
-  if (!commentText || !articleTitle) {
+  const { commentText, articleTitle, articleContext, articleId } = req.body;
+  if (!commentText || (!articleTitle && !articleId)) {
     return res.status(400).json({ error: 'Comment text and article title required' });
   }
 
   try {
+    // Prefer the real article row so the router answers from columns, not prose.
+    let articleRow = null;
+    if (articleId && pool) {
+      try {
+        const numeric = /^rss-(\d+)$/.exec(String(articleId));
+        const r = numeric
+          ? await pool.query(
+              `SELECT id, title, category, source_name, published_at, external_link,
+                      ai_summary, original_excerpt, 'rss-' || id AS rid
+               FROM rss_articles WHERE id = $1 LIMIT 1`, [Number(numeric[1])])
+          : await pool.query(
+              `SELECT id, title, category, source_name, published_at, external_link,
+                      ai_summary, original_excerpt, 'rss-' || id AS rid
+               FROM rss_articles WHERE 'rss-' || id = $1 LIMIT 1`, [String(articleId)]);
+        if (r.rows[0]) {
+          articleRow = { ...r.rows[0], excerpt: r.rows[0].original_excerpt, _id: r.rows[0].rid };
+        }
+      } catch (_) { /* fall back to supplied title/context */ }
+    }
+
     const { handleCommentBotMention } = require('./services/aiCommentBotService');
-    const result = await handleCommentBotMention(commentText, articleTitle, articleContext || '');
+    const article = articleRow || articleTitle;
+    const result = await handleCommentBotMention(commentText, article, articleContext || '');
     return res.status(200).json(result);
   } catch (err) {
     console.error('@RealSSA_Bot comment endpoint error:', err.message);
     return res.status(200).json({
       success: true,
-      author: '@RealSSA_Bot (Verified AI)',
-      reply: 'Thanks for tagging @RealSSA_Bot! The RealSSA News Desk is actively tracking updates on this story. Stay tuned! 📰'
+      author: '@RealSSA_Bot (Official AI)',
+      reply: "I've logged that for the desk — full story is at the link above.",
+      intent: 'fallback',
     });
+  }
+});
+
+// --- Room bots (the 400-in-the-room chat) — no LLM ---
+// Read the room transcript + scoreboard, join as a human, flip the kill switch,
+// or nudge an event beat (dev/test).
+app.get('/api/rooms/:matchId', async (req, res) => {
+  try {
+    const roomBots = require('./services/roomBots');
+    const [transcript, scoreboard] = await Promise.all([
+      roomBots.transcript(pool, req.params.matchId, Math.min(200, Number(req.query.limit) || 60)),
+      roomBots.scoreboard(pool, req.params.matchId),
+    ]);
+    return res.json({ matchId: req.params.matchId, scoreboard, transcript });
+  } catch (err) {
+    console.error('[rooms] read failed:', err.message);
+    return res.json({ matchId: req.params.matchId, scoreboard: { messages: 0, humans: 0, bots: 0 }, transcript: [] });
+  }
+});
+
+app.post('/api/rooms/:matchId/kill', async (req, res) => {
+  try {
+    const roomBots = require('./services/roomBots');
+    await roomBots.setKillSwitch(pool, req.params.matchId, req.body?.on !== false);
+    return res.json({ ok: true, matchId: req.params.matchId, killSwitch: req.body?.on !== false });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/rooms/:matchId/join', async (req, res) => {
+  try {
+    const roomBots = require('./services/roomBots');
+    const id = await roomBots.joinAsHuman(pool, req.params.matchId, req.body?.userKey || 'anon', req.body?.name);
+    return res.json({ ok: !!id, id });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/rooms/:matchId/event', async (req, res) => {
+  try {
+    const roomBots = require('./services/roomBots');
+    const result = await roomBots.applyEvent(pool, req.params.matchId, String(req.body?.beat || ''));
+    return res.json({ ok: true, ...result });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
   }
 });
 

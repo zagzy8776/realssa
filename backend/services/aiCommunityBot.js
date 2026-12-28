@@ -9,6 +9,12 @@
  */
 
 const { callGeminiJSON } = require('./aiAgentService');
+const { buildStarter } = require('./starterTemplates');
+
+// Simple in-process counter so a silent failure (0 starters posted) shows up
+// in logs / the /api/sports/accuracy-style dashboards.
+const starterStats = { attempted: 0, posted: 0, skippedExisting: 0, failed: 0 };
+
 
 const DISCUSSION_STARTER_PROMPT = (title, summary, category) => [
   'You are the Senior Community Editor for RealSSA News, Africa\'s leading digital news platform.',
@@ -56,6 +62,7 @@ const MODERATION_PROMPT = (author, content) => [
  */
 async function generateDiscussionStarter(pool, articleId, title, summary, category) {
   if (!pool || !articleId || !title) return null;
+  starterStats.attempted++;
 
   try {
     // Check if a starter comment already exists for this article
@@ -64,17 +71,11 @@ async function generateDiscussionStarter(pool, articleId, title, summary, catego
       [`${articleId}`]
     );
 
-    if (existing.rows.length > 0) return null;
+    if (existing.rows.length > 0) { starterStats.skippedExisting++; return null; }
 
-    const result = await callGeminiJSON(
-      'You are the Senior Community Editor at RealSSA News.',
-      DISCUSSION_STARTER_PROMPT(title, summary || title, category || 'general'),
-      { maxTokens: 250, temperature: 0.5 }
-    );
-
-    if (!result || !result.starter_text) return null;
-
-    const starterText = result.starter_text.trim();
+    // DE-LLM'D: template bank, slot-filled from the headline. No generation.
+    const { text: starterText } = buildStarter(title, category);
+    if (!starterText) { starterStats.failed++; return null; }
 
     // Ensure comments table has necessary columns
     await pool.query(`
@@ -90,7 +91,7 @@ async function generateDiscussionStarter(pool, articleId, title, summary, catego
       )
     `);
 
-    // Insert AI Discussion Starter
+    // Insert AI Discussion Starter (kept: seeded 5 likes + is_ai_starter flag)
     const insertRes = await pool.query(
       `INSERT INTO comments (article_id, author, content, likes, is_ai_starter, status, created_at)
        VALUES ($1, 'RealSSA Editor AI 💬', $2, 5, true, 'approved', NOW())
@@ -98,10 +99,34 @@ async function generateDiscussionStarter(pool, articleId, title, summary, catego
       [`${articleId}`, starterText]
     );
 
-    console.log(`💬 [AI Community Bot] Posted discussion starter for article ${articleId}: "${starterText.slice(0, 50)}..."`);
+    // Also write to the reader-facing external_comments table so the starter
+    // is actually visible (the /api/external-comments surface reads that one).
+    // Best-effort: a missing table/columns must not fail the starter.
+    try {
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS external_comments (
+          id BIGSERIAL PRIMARY KEY, article_id TEXT NOT NULL, author_name VARCHAR(100) NOT NULL,
+          content TEXT NOT NULL, parent_id BIGINT NULL, likes INTEGER NOT NULL DEFAULT 0,
+          is_bot BOOLEAN NOT NULL DEFAULT FALSE, bot_key TEXT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      await pool.query(
+        `INSERT INTO external_comments (article_id, author_name, content, likes, is_bot, bot_key)
+         VALUES ($1, 'RealSSA Editor 💬', $2, 5, true, 'discussion-starter')`,
+        [`${articleId}`, starterText]
+      );
+    } catch (extErr) {
+      console.warn('[AI Community Bot] external_comments mirror skipped:', extErr.message);
+    }
+
+    starterStats.posted++;
+    console.log(`💬 [AI Community Bot] Posted discussion starter for article ${articleId}: "${starterText.slice(0, 50)}..." (posted=${starterStats.posted} attempted=${starterStats.attempted})`);
     return insertRes.rows[0]?.id || null;
   } catch (err) {
-    console.error('❌ [AI Community Bot] Discussion starter error:', err.message);
+    starterStats.failed++;
+    console.error('❌ [AI Community Bot] Discussion starter error:', err.message,
+      `(posted=${starterStats.posted} attempted=${starterStats.attempted})`);
     return null;
   }
 }
@@ -144,4 +169,4 @@ async function moderateUserComment(author, content) {
   return { approved: true, reason: 'Clean' };
 }
 
-module.exports = { generateDiscussionStarter, moderateUserComment };
+module.exports = { generateDiscussionStarter, moderateUserComment, starterStats };

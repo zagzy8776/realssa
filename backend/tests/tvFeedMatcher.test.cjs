@@ -252,6 +252,32 @@ describe('mergeCrawledEvents (cross-style merge)', () => {
     assert.deepEqual(merged[0]._sources.sort(), ['espn', 'livescore']);
   });
 
+  test('reversed source swaps crests so each team keeps its own logo', () => {
+    const merged = mergeCrawledEvents([
+      { id: 'x', home: 'Chelsea', away: 'Arsenal', homeCrest: null, awayCrest: null, source: 'livescore' },
+      {
+        id: 'y', home: 'Arsenal', away: 'Chelsea',
+        homeCrest: 'https://c.test/57.png', awayCrest: 'https://c.test/61.png',
+        source: 'espn',
+      },
+    ]);
+    assert.equal(merged.length, 1);
+    // Kept orientation is Chelsea (home) vs Arsenal (away) — the ESPN row is
+    // reversed, so its home crest (Arsenal) must land on the away slot.
+    assert.equal(merged[0].homeCrest, 'https://c.test/61.png');
+    assert.equal(merged[0].awayCrest, 'https://c.test/57.png');
+  });
+
+  test('reversed source swaps scores so the scoreline matches the kept orientation', () => {
+    const merged = mergeCrawledEvents([
+      { id: 'x', home: 'Chelsea', away: 'Arsenal', score: null, source: 'livescore' },
+      { id: 'y', home: 'Arsenal', away: 'Chelsea', score: '2-1', homeScore: 2, awayScore: 1, source: 'espn' },
+    ]);
+    assert.equal(merged[0].score, '1-2');
+    assert.equal(merged[0].homeScore, 1);
+    assert.equal(merged[0].awayScore, 2);
+  });
+
   test('does not overwrite an existing crest with a later empty one', () => {
     const merged = mergeCrawledEvents([
       { id: 'a', home: 'Arsenal', away: 'Chelsea', homeCrest: 'https://c.test/57.png', source: 'espn' },
